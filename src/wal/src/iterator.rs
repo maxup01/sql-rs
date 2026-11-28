@@ -1,12 +1,9 @@
-use crate::{
-    WALEntry, WALError,
-    manager::{FRAME_HEADER_SIZE, MAX_RECORD_SIZE},
-};
+use crate::{WALEntry, WALError, frame::read_frame};
 use bitcode::Decode;
 use common::LogSequenceNumber;
 use std::{
     fs::File,
-    io::{BufReader, Read, Seek, SeekFrom},
+    io::{BufReader, Seek, SeekFrom},
     marker::PhantomData,
 };
 
@@ -39,33 +36,11 @@ impl<T> WALIterator<T> {
 
 impl<T: for<'a> Decode<'a>> WALIterator<T> {
     fn read_next(&mut self) -> crate::Result<Option<WALEntry<T>>> {
-        let position = self.current_position.0;
-
-        if position + FRAME_HEADER_SIZE as u64 > self.file_len {
+        let Some((payload, record_end)) =
+            read_frame(&mut self.reader, self.current_position.0, self.file_len)?
+        else {
             return Ok(None);
-        }
-
-        let mut len_bytes = [0u8; 4];
-        self.reader.read_exact(&mut len_bytes)?;
-
-        let mut crc_bytes = [0u8; 4];
-        self.reader.read_exact(&mut crc_bytes)?;
-
-        let len = u32::from_le_bytes(len_bytes) as usize;
-        let crc = u32::from_le_bytes(crc_bytes);
-
-        let record_end = position + (FRAME_HEADER_SIZE + len) as u64;
-
-        if len == 0 || len > MAX_RECORD_SIZE || record_end > self.file_len {
-            return Ok(None);
-        }
-
-        let mut payload = vec![0u8; len];
-        self.reader.read_exact(&mut payload)?;
-
-        if crc32fast::hash(&payload) != crc {
-            return Ok(None);
-        }
+        };
 
         let entry = bitcode::decode(&payload)
             .map_err(|_| WALError::UndecodableRecord(self.current_position))?;

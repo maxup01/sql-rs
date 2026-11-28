@@ -1,18 +1,15 @@
-use crate::{WALEntry, WALError, WALIterator, WALRecord};
+use crate::{
+    WALEntry, WALError, WALIterator, WALRecord,
+    frame::{FRAME_HEADER_SIZE, MAX_RECORD_SIZE, read_frame},
+};
 use bitcode::{Decode, Encode};
-use common::{LogSequenceNumber, PAGE_SIZE};
+use common::LogSequenceNumber;
 use std::{
     fs::{File, OpenOptions},
-    io::{self, BufReader, Read, Seek, SeekFrom, Write},
+    io::{self, BufReader, Seek, SeekFrom, Write},
     marker::PhantomData,
     path::{Path, PathBuf},
 };
-
-pub(crate) const FRAME_HEADER_SIZE: usize = 8;
-
-// Largest payload a record may have: a full page image plus room for the rest of the entry.
-// Recovery treats a len of 0 or above this as the end of the valid log, so append never writes one
-pub(crate) const MAX_RECORD_SIZE: usize = 2 * PAGE_SIZE;
 
 // T is the type stored in WALRecord::Data, e.g. a page change defined by storage
 pub struct WALManager<T> {
@@ -139,27 +136,8 @@ fn find_valid_end(file: &File) -> io::Result<u64> {
     reader.seek(SeekFrom::Start(0))?;
 
     let mut position = 0;
-    let mut header = [0u8; FRAME_HEADER_SIZE];
-    let mut payload = Vec::new();
 
-    while position + FRAME_HEADER_SIZE as u64 <= file_len {
-        reader.read_exact(&mut header)?;
-        let [l0, l1, l2, l3, c0, c1, c2, c3] = header;
-        let len = u32::from_le_bytes([l0, l1, l2, l3]) as usize;
-        let crc = u32::from_le_bytes([c0, c1, c2, c3]);
-
-        let record_end = position + (FRAME_HEADER_SIZE + len) as u64;
-        if len == 0 || len > MAX_RECORD_SIZE || record_end > file_len {
-            break;
-        }
-
-        payload.resize(len, 0);
-        reader.read_exact(&mut payload)?;
-
-        if crc32fast::hash(&payload) != crc {
-            break;
-        }
-
+    while let Some((_payload, record_end)) = read_frame(&mut reader, position, file_len)? {
         position = record_end;
     }
 

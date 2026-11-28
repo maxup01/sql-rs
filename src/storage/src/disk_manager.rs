@@ -138,6 +138,7 @@ impl DiskManager {
         let first_page = *self.page_numbers.get(&rel_id).unwrap_or(&0);
         let mut written_parts: Vec<(u64, u64)> = Vec::new();
         let mut allocated = 0;
+        let mut unsynced = HashSet::new();
 
         while allocated < n {
             let page = first_page + allocated;
@@ -145,6 +146,8 @@ impl DiskManager {
             let page_in_segment = page % PAGES_PER_SEGMENT as u64;
             let count = (n - allocated).min(PAGES_PER_SEGMENT as u64 - page_in_segment);
             let offset = page_in_segment * PAGE_SIZE as u64;
+
+            let _ = unsynced.insert((rel_id, segment));
 
             let result = self
                 .segment_file(rel_id, segment, true)
@@ -164,6 +167,9 @@ impl DiskManager {
         }
 
         self.page_numbers.insert(rel_id, first_page + n);
+
+        self.unsynced.extend(unsynced);
+
         Ok(PageId(first_page))
     }
 

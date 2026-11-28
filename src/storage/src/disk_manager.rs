@@ -233,3 +233,7 @@ fn parse_segment_name(name: &str) -> Option<(RelationId, u64)> {
     let (relation, segment) = name.strip_prefix("rel_")?.split_once('.')?;
     Some((RelationId(relation.parse().ok()?), segment.parse().ok()?))
 }
+
+#[cfg(test)]
+#[path = "disk_manager_tests.rs"]
+mod tests;

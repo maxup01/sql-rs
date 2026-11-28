@@ -86,7 +86,7 @@ impl<T: for<'a> Decode<'a>> Iterator for WALIterator<T> {
 
         let result = self.read_next().transpose();
 
-        if let None = result {
+        if !matches!(result, Some(Ok(_))) {
             self.finished = true;
         }
 

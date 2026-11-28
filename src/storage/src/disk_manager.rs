@@ -96,7 +96,12 @@ impl DiskManager {
         buf: &[u8; PAGE_SIZE],
     ) -> crate::Result<()> {
         let segment = page.0 / PAGES_PER_SEGMENT as u64;
+        let pages = *self.page_numbers.get(&rel_id).unwrap_or(&0);
         let offset = (page.0 % PAGES_PER_SEGMENT as u64) * PAGE_SIZE as u64;
+
+        if page.0 >= pages {
+            return Err(StorageError::PageNotFound { rel_id, page });
+        }
 
         let file = self.segment_file(rel_id, segment, false)?;
         file.write_all_at(buf, offset)?;

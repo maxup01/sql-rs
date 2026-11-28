@@ -108,6 +108,8 @@ impl DiskManager {
         let file = self.segment_file(rel_id, segment, false)?;
         file.write_all_at(buf, offset)?;
 
+        let _ = self.unsynced.insert((rel_id, segment));
+
         Ok(())
     }
 

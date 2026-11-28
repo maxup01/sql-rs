@@ -122,6 +122,9 @@ impl DiskManager {
         file.write_all_at(&[0u8; PAGE_SIZE], offset)?;
 
         self.page_numbers.insert(rel_id, page + 1);
+
+        let _ = self.unsynced.insert((rel_id, segment));
+
         Ok(PageId(page))
     }
 

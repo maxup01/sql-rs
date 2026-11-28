@@ -17,6 +17,7 @@ pub(crate) const MAX_RECORD_SIZE: usize = 2 * PAGE_SIZE;
 // T is the type stored in WALRecord::Data, e.g. a page change defined by storage
 pub struct WALManager<T> {
     root: PathBuf,
+    path_to_file: PathBuf,
     file: File,
     // LSN of the next record, which is its byte position in the active file
     next_lsn: LogSequenceNumber,
@@ -51,11 +52,13 @@ impl<T: Encode + for<'a> Decode<'a>> WALManager<T> {
             newest = newest.max(Some(number));
         }
 
+        let path_to_file = path.join(wal_file_name(newest.unwrap_or(0)));
+
         let mut file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
-            .open(path.join(wal_file_name(newest.unwrap_or(0))))?;
+            .open(&path_to_file)?;
 
         let valid_end = find_valid_end(&file)?;
 
@@ -68,6 +71,7 @@ impl<T: Encode + for<'a> Decode<'a>> WALManager<T> {
 
         Ok(Self {
             root: path,
+            path_to_file,
             file,
             next_lsn,
             flushed_lsn: next_lsn,
@@ -120,7 +124,7 @@ impl<T: Encode + for<'a> Decode<'a>> WALManager<T> {
     }
 
     pub fn iter_from(&self, lsn: LogSequenceNumber) -> crate::Result<WALIterator<T>> {
-        let handle = self.file.try_clone()?;
+        let handle = File::open(&self.path_to_file)?;
 
         WALIterator::new(handle, lsn)
     }

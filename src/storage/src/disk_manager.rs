@@ -118,8 +118,9 @@ impl DiskManager {
         let segment = page / PAGES_PER_SEGMENT as u64;
         let offset = (page % PAGES_PER_SEGMENT as u64) * PAGE_SIZE as u64;
 
+        // zero_pages truncates the file back to offset if the write fails
         let file = self.segment_file(rel_id, segment, true)?;
-        file.write_all_at(&[0u8; PAGE_SIZE], offset)?;
+        zero_pages(file, offset, 1)?;
 
         self.page_numbers.insert(rel_id, page + 1);
 

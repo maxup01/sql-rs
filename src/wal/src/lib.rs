@@ -1,4 +1,5 @@
 mod error;
+mod frame;
 mod iterator;
 mod manager;
 mod primitives;

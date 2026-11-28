@@ -82,10 +82,10 @@ impl DiskManager {
             return Err(StorageError::PageNotFound { rel_id, page });
         }
 
-        let file = OpenOptions::new()
-            .read(true)
-            .create(false)
-            .open(self.root.join(segment_name(rel_id, segment)))?;
+        let Some(file) = self.files.get(&(rel_id, segment)) else {
+            return Err(StorageError::PageNotFound { rel_id, page });
+        };
+
         file.read_exact_at(buf, offset)?;
 
         Ok(())

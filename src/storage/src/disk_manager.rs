@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, hash_map::Entry},
+    collections::{HashMap, HashSet, hash_map::Entry},
     fs::{File, OpenOptions},
     io,
     os::unix::fs::FileExt,
@@ -19,6 +19,7 @@ pub struct DiskManager {
     // Open segment files, keyed by (relation, segment number)
     files: HashMap<(RelationId, u64), File>,
     page_numbers: HashMap<RelationId, u64>,
+    unsynced: HashSet<(RelationId, u64)>,
 }
 
 impl DiskManager {
@@ -63,6 +64,7 @@ impl DiskManager {
             root: path,
             files,
             page_numbers,
+            unsynced: HashSet::new(),
         })
     }
 

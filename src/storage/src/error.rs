@@ -10,9 +10,6 @@ pub enum StorageError {
     #[error("table directory \"{}\" does not exist", .0.display())]
     TableDirectoryNotFound(PathBuf),
 
-    #[error("column with relation id {} does not exist", .0.0)]
-    ColumnNotFound(RelationId),
-
     #[error("page {} of relation id {} does not exist", .page.0, .rel_id.0)]
     PageNotFound { rel_id: RelationId, page: PageId },
 

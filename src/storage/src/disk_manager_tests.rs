@@ -1,6 +1,47 @@
 use super::*;
 
 #[test]
+fn formats_segment_name() {
+    assert_eq!(segment_name(RelationId(17), 0), "rel_17.0");
+    assert_eq!(segment_name(RelationId(3), 12), "rel_3.12");
+}
+
+#[test]
+fn formats_zero_ids() {
+    assert_eq!(segment_name(RelationId(0), 0), "rel_0.0");
+}
+
+#[test]
+fn formats_largest_ids() {
+    assert_eq!(
+        segment_name(RelationId(u32::MAX), u64::MAX),
+        "rel_4294967295.18446744073709551615"
+    );
+}
+
+#[test]
+fn formats_without_padding() {
+    assert_eq!(segment_name(RelationId(7), 5), "rel_7.5");
+    assert_eq!(segment_name(RelationId(100), 1000), "rel_100.1000");
+}
+
+#[test]
+fn distinct_segments_have_distinct_names() {
+    assert_ne!(
+        segment_name(RelationId(1), 11),
+        segment_name(RelationId(11), 1)
+    );
+    assert_ne!(
+        segment_name(RelationId(17), 0),
+        segment_name(RelationId(17), 1)
+    );
+    assert_ne!(
+        segment_name(RelationId(17), 0),
+        segment_name(RelationId(18), 0)
+    );
+}
+
+#[test]
 fn parses_valid_segment_name() {
     assert_eq!(parse_segment_name("rel_17.0"), Some((RelationId(17), 0)));
     assert_eq!(parse_segment_name("rel_0.3"), Some((RelationId(0), 3)));

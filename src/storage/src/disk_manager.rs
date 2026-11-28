@@ -183,11 +183,10 @@ impl DiskManager {
         Ok(())
     }
 
-    pub fn number_of_pages(&self, rel_id: RelationId) -> crate::Result<u64> {
-        self.page_numbers
-            .get(&rel_id)
-            .map(|v| *v)
-            .ok_or(StorageError::ColumnNotFound(rel_id))
+    // A relation without any allocated pages has 0 pages, the same as read_page,
+    // write_page and allocate_* assume. Whether the column exists is up to the catalog
+    pub fn number_of_pages(&self, rel_id: RelationId) -> u64 {
+        *self.page_numbers.get(&rel_id).unwrap_or(&0)
     }
 
     fn segment_file(

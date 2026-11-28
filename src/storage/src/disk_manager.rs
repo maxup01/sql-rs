@@ -164,6 +164,16 @@ impl DiskManager {
         Ok(PageId(first_page))
     }
 
+    pub fn sync(&mut self) -> crate::Result<()> {
+        for key in self.unsynced.iter() {
+            self.files[key].sync_data()?;
+        }
+
+        self.unsynced.clear();
+
+        Ok(())
+    }
+
     pub fn number_of_pages(&self, rel_id: RelationId) -> crate::Result<u64> {
         self.page_numbers
             .get(&rel_id)

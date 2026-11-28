@@ -18,3 +18,7 @@ pub enum StorageError {
 }
 
 pub type Result<T> = std::result::Result<T, StorageError>;
+
+#[cfg(test)]
+#[path = "error_tests.rs"]
+mod tests;

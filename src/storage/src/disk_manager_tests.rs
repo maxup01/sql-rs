@@ -187,6 +187,142 @@ fn open_sees_pages_allocated_before_reopen() {
 }
 
 #[test]
+fn segment_file_creates_missing_file_when_asked() {
+    let dir = TestDir::new("segment_file_creates");
+    let mut manager = DiskManager::open(&dir.0).unwrap();
+
+    let file = manager.segment_file(RelationId(1), 0, true).unwrap();
+
+    assert_eq!(file.metadata().unwrap().len(), 0);
+    assert!(dir.0.join("rel_1.0").is_file());
+    assert!(manager.files.contains_key(&(RelationId(1), 0)));
+}
+
+#[test]
+fn segment_file_fails_on_missing_file_without_create() {
+    let dir = TestDir::new("segment_file_missing");
+    let mut manager = DiskManager::open(&dir.0).unwrap();
+
+    let error = manager.segment_file(RelationId(1), 0, false).err();
+
+    assert!(matches!(error, Some(StorageError::Io(e)) if e.kind() == io::ErrorKind::NotFound));
+    assert!(!dir.0.join("rel_1.0").exists());
+    assert!(!manager.files.contains_key(&(RelationId(1), 0)));
+}
+
+#[test]
+fn segment_file_opens_existing_file_without_create() {
+    // The file appears after open, so it is not cached yet
+    let dir = TestDir::new("segment_file_opens_existing");
+    let mut manager = DiskManager::open(&dir.0).unwrap();
+    dir.create_file("rel_1.0")
+        .write_all_at(&[0xAB; PAGE_SIZE], 0)
+        .unwrap();
+
+    let file = manager.segment_file(RelationId(1), 0, false).unwrap();
+
+    assert!(read_all(file).iter().all(|&b| b == 0xAB));
+    assert!(manager.files.contains_key(&(RelationId(1), 0)));
+}
+
+#[test]
+fn segment_file_does_not_truncate_existing_file() {
+    let dir = TestDir::new("segment_file_no_truncate");
+    let mut manager = DiskManager::open(&dir.0).unwrap();
+    dir.create_file("rel_1.0")
+        .write_all_at(&[0xAB; PAGE_SIZE], 0)
+        .unwrap();
+
+    let file = manager.segment_file(RelationId(1), 0, true).unwrap();
+
+    let content = read_all(file);
+    assert_eq!(content.len(), PAGE_SIZE);
+    assert!(content.iter().all(|&b| b == 0xAB));
+}
+
+#[test]
+fn segment_file_returns_cached_handle() {
+    let dir = TestDir::new("segment_file_cached");
+    let mut manager = DiskManager::open(&dir.0).unwrap();
+    manager.segment_file(RelationId(1), 0, true).unwrap();
+
+    // With the file gone from disk, only the cached handle can be returned
+    std::fs::remove_file(dir.0.join("rel_1.0")).unwrap();
+
+    assert!(manager.segment_file(RelationId(1), 0, false).is_ok());
+    assert_eq!(manager.files.len(), 1);
+}
+
+#[test]
+fn segment_file_returns_handles_opened_by_open() {
+    let dir = TestDir::new("segment_file_from_open");
+    dir.create_file("rel_1.0");
+    let mut manager = DiskManager::open(&dir.0).unwrap();
+    std::fs::remove_file(dir.0.join("rel_1.0")).unwrap();
+
+    assert!(manager.segment_file(RelationId(1), 0, false).is_ok());
+}
+
+#[test]
+fn segment_file_handle_is_readable_and_writable() {
+    let dir = TestDir::new("segment_file_read_write");
+    let mut manager = DiskManager::open(&dir.0).unwrap();
+
+    let file = manager.segment_file(RelationId(1), 0, true).unwrap();
+    file.write_all_at(&[0xCD; PAGE_SIZE], 0).unwrap();
+
+    let mut buf = [0u8; PAGE_SIZE];
+    file.read_exact_at(&mut buf, 0).unwrap();
+    assert!(buf.iter().all(|&b| b == 0xCD));
+}
+
+#[test]
+fn segment_file_keeps_segments_and_relations_apart() {
+    let dir = TestDir::new("segment_file_apart");
+    let mut manager = DiskManager::open(&dir.0).unwrap();
+
+    manager
+        .segment_file(RelationId(1), 0, true)
+        .unwrap()
+        .write_all_at(&[0x01; PAGE_SIZE], 0)
+        .unwrap();
+    manager
+        .segment_file(RelationId(1), 1, true)
+        .unwrap()
+        .write_all_at(&[0x02; PAGE_SIZE], 0)
+        .unwrap();
+    manager
+        .segment_file(RelationId(2), 0, true)
+        .unwrap()
+        .write_all_at(&[0x03; PAGE_SIZE], 0)
+        .unwrap();
+
+    assert_eq!(manager.files.len(), 3);
+    for (name, byte) in [("rel_1.0", 0x01), ("rel_1.1", 0x02), ("rel_2.0", 0x03)] {
+        let content = std::fs::read(dir.0.join(name)).unwrap();
+        assert!(
+            content.iter().all(|&b| b == byte),
+            "{name} has wrong content"
+        );
+    }
+}
+
+#[test]
+fn segment_file_does_not_change_page_count() {
+    let dir = TestDir::new("segment_file_page_count");
+    let mut manager = DiskManager::open(&dir.0).unwrap();
+
+    manager
+        .segment_file(RelationId(1), 0, true)
+        .unwrap()
+        .write_all_at(&[0; PAGE_SIZE], 0)
+        .unwrap();
+
+    // Only allocate_page and allocate_extent hand out pages
+    assert_eq!(manager.number_of_pages(RelationId(1)), 0);
+}
+
+#[test]
 fn zero_pages_writes_one_page_to_empty_file() {
     let dir = TestDir::new("zero_pages_one_page");
     let file = dir.create_file("rel_1.0");

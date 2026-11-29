@@ -187,6 +187,170 @@ fn open_sees_pages_allocated_before_reopen() {
 }
 
 #[test]
+fn read_page_reads_zeroed_allocated_page() {
+    let dir = TestDir::new("read_page_zeroed");
+    let mut manager = DiskManager::open(&dir.0).unwrap();
+    let page = manager.allocate_page(RelationId(1)).unwrap();
+
+    let mut buf = [0xFF; PAGE_SIZE];
+    manager.read_page(RelationId(1), page, &mut buf).unwrap();
+
+    assert!(buf.iter().all(|&b| b == 0));
+}
+
+#[test]
+fn read_page_reads_the_given_page() {
+    let dir = TestDir::new("read_page_given_page");
+    let file = dir.create_file("rel_1.0");
+    for (i, byte) in [0x11u8, 0x22, 0x33].into_iter().enumerate() {
+        file.write_all_at(&[byte; PAGE_SIZE], (i * PAGE_SIZE) as u64)
+            .unwrap();
+    }
+    drop(file);
+    let manager = DiskManager::open(&dir.0).unwrap();
+
+    for (page, byte) in [(0, 0x11u8), (1, 0x22), (2, 0x33)] {
+        let mut buf = [0u8; PAGE_SIZE];
+        manager
+            .read_page(RelationId(1), PageId(page), &mut buf)
+            .unwrap();
+        assert!(
+            buf.iter().all(|&b| b == byte),
+            "page {page} has wrong content"
+        );
+    }
+}
+
+#[test]
+fn read_page_reads_whole_page_exactly() {
+    // A pattern instead of one byte, so a shifted offset would show up
+    let dir = TestDir::new("read_page_exact");
+    let mut data = [0u8; 2 * PAGE_SIZE];
+    for (i, byte) in data.iter_mut().enumerate() {
+        *byte = (i % 251) as u8;
+    }
+    dir.create_file("rel_1.0").write_all_at(&data, 0).unwrap();
+    let manager = DiskManager::open(&dir.0).unwrap();
+
+    let mut buf = [0u8; PAGE_SIZE];
+    manager
+        .read_page(RelationId(1), PageId(1), &mut buf)
+        .unwrap();
+
+    assert_eq!(buf[..], data[PAGE_SIZE..]);
+}
+
+#[test]
+fn read_page_reads_from_the_right_segment() {
+    let dir = TestDir::new("read_page_right_segment");
+    dir.create_file("rel_1.0")
+        .set_len(SEGMENT_SIZE as u64)
+        .unwrap();
+    dir.create_file("rel_1.1")
+        .write_all_at(&[0xAB; PAGE_SIZE], 0)
+        .unwrap();
+    let manager = DiskManager::open(&dir.0).unwrap();
+
+    let mut buf = [0u8; PAGE_SIZE];
+    manager
+        .read_page(RelationId(1), PageId(PAGES_PER_SEGMENT as u64), &mut buf)
+        .unwrap();
+
+    assert!(buf.iter().all(|&b| b == 0xAB));
+}
+
+#[test]
+fn read_page_keeps_relations_apart() {
+    let dir = TestDir::new("read_page_relations_apart");
+    dir.create_file("rel_1.0")
+        .write_all_at(&[0x01; PAGE_SIZE], 0)
+        .unwrap();
+    dir.create_file("rel_2.0")
+        .write_all_at(&[0x02; PAGE_SIZE], 0)
+        .unwrap();
+    let manager = DiskManager::open(&dir.0).unwrap();
+
+    let mut buf = [0u8; PAGE_SIZE];
+    manager
+        .read_page(RelationId(2), PageId(0), &mut buf)
+        .unwrap();
+
+    assert!(buf.iter().all(|&b| b == 0x02));
+}
+
+#[test]
+fn read_page_rejects_page_past_the_end() {
+    let dir = TestDir::new("read_page_past_end");
+    let mut manager = DiskManager::open(&dir.0).unwrap();
+    manager.allocate_extent(RelationId(1), 2).unwrap();
+
+    let mut buf = [0xFF; PAGE_SIZE];
+    let error = manager.read_page(RelationId(1), PageId(2), &mut buf).err();
+
+    assert!(matches!(
+        error,
+        Some(StorageError::PageNotFound {
+            rel_id: RelationId(1),
+            page: PageId(2)
+        })
+    ));
+    assert!(buf.iter().all(|&b| b == 0xFF), "buffer was changed");
+}
+
+#[test]
+fn read_page_rejects_relation_without_pages() {
+    let dir = TestDir::new("read_page_no_pages");
+    let manager = DiskManager::open(&dir.0).unwrap();
+
+    let mut buf = [0u8; PAGE_SIZE];
+    let error = manager.read_page(RelationId(1), PageId(0), &mut buf).err();
+
+    assert!(matches!(
+        error,
+        Some(StorageError::PageNotFound {
+            rel_id: RelationId(1),
+            page: PageId(0)
+        })
+    ));
+}
+
+#[test]
+fn read_page_rejects_partial_page() {
+    // open does not count the partial page, so it cannot be read
+    let dir = TestDir::new("read_page_partial");
+    dir.create_file("rel_1.0")
+        .set_len(PAGE_SIZE as u64 + 100)
+        .unwrap();
+    let manager = DiskManager::open(&dir.0).unwrap();
+
+    let mut buf = [0u8; PAGE_SIZE];
+    let error = manager.read_page(RelationId(1), PageId(1), &mut buf).err();
+
+    assert!(matches!(error, Some(StorageError::PageNotFound { .. })));
+}
+
+#[test]
+fn read_page_rejects_page_of_missing_segment_file() {
+    // Only rel_1.1 exists, so open counts its pages but segment 0 has no file
+    let dir = TestDir::new("read_page_missing_segment");
+    dir.create_file("rel_1.1")
+        .set_len(2 * PAGE_SIZE as u64)
+        .unwrap();
+    let manager = DiskManager::open(&dir.0).unwrap();
+
+    let mut buf = [0u8; PAGE_SIZE];
+    let error = manager.read_page(RelationId(1), PageId(0), &mut buf).err();
+
+    assert!(matches!(
+        error,
+        Some(StorageError::PageNotFound {
+            rel_id: RelationId(1),
+            page: PageId(0)
+        })
+    ));
+}
+
+#[test]
 fn write_page_can_be_read_back() {
     let dir = TestDir::new("write_page_read_back");
     let mut manager = DiskManager::open(&dir.0).unwrap();

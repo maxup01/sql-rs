@@ -187,6 +187,144 @@ fn open_sees_pages_allocated_before_reopen() {
 }
 
 #[test]
+fn allocate_page_returns_consecutive_page_ids() {
+    let dir = TestDir::new("allocate_page_consecutive");
+    let mut manager = DiskManager::open(&dir.0).unwrap();
+
+    for expected in 0..3 {
+        assert_eq!(
+            manager.allocate_page(RelationId(1)).unwrap(),
+            PageId(expected)
+        );
+    }
+}
+
+#[test]
+fn allocate_page_starts_at_zero_for_each_relation() {
+    let dir = TestDir::new("allocate_page_per_relation");
+    let mut manager = DiskManager::open(&dir.0).unwrap();
+    manager.allocate_extent(RelationId(1), 3).unwrap();
+
+    assert_eq!(manager.allocate_page(RelationId(2)).unwrap(), PageId(0));
+}
+
+#[test]
+fn allocate_page_creates_segment_file() {
+    let dir = TestDir::new("allocate_page_creates_file");
+    let mut manager = DiskManager::open(&dir.0).unwrap();
+
+    manager.allocate_page(RelationId(1)).unwrap();
+
+    let metadata = std::fs::metadata(dir.0.join("rel_1.0")).unwrap();
+    assert_eq!(metadata.len(), PAGE_SIZE as u64);
+}
+
+#[test]
+fn allocate_page_returns_zeroed_page() {
+    let dir = TestDir::new("allocate_page_zeroed");
+    let mut manager = DiskManager::open(&dir.0).unwrap();
+
+    let page = manager.allocate_page(RelationId(1)).unwrap();
+
+    let mut buf = [0xFF; PAGE_SIZE];
+    manager.read_page(RelationId(1), page, &mut buf).unwrap();
+    assert!(buf.iter().all(|&b| b == 0));
+}
+
+#[test]
+fn allocate_page_returns_writable_page() {
+    let dir = TestDir::new("allocate_page_writable");
+    let mut manager = DiskManager::open(&dir.0).unwrap();
+
+    let page = manager.allocate_page(RelationId(1)).unwrap();
+    manager
+        .write_page(RelationId(1), page, &[0xAB; PAGE_SIZE])
+        .unwrap();
+
+    let mut buf = [0u8; PAGE_SIZE];
+    manager.read_page(RelationId(1), page, &mut buf).unwrap();
+    assert!(buf.iter().all(|&b| b == 0xAB));
+}
+
+#[test]
+fn allocate_page_continues_after_existing_pages() {
+    let dir = TestDir::new("allocate_page_after_existing");
+    let file = dir.create_file("rel_1.0");
+    file.write_all_at(&[0xAB; 2 * PAGE_SIZE], 0).unwrap();
+    drop(file);
+    let mut manager = DiskManager::open(&dir.0).unwrap();
+
+    assert_eq!(manager.allocate_page(RelationId(1)).unwrap(), PageId(2));
+
+    let content = std::fs::read(dir.0.join("rel_1.0")).unwrap();
+    assert_eq!(content.len(), 3 * PAGE_SIZE);
+    assert!(content[..2 * PAGE_SIZE].iter().all(|&b| b == 0xAB));
+    assert!(content[2 * PAGE_SIZE..].iter().all(|&b| b == 0));
+}
+
+#[test]
+fn allocate_page_overwrites_partial_page() {
+    // The partial page is not counted by open, so the new page takes its place
+    let dir = TestDir::new("allocate_page_partial_page");
+    let file = dir.create_file("rel_1.0");
+    file.write_all_at(&[0xAB; PAGE_SIZE + 100], 0).unwrap();
+    drop(file);
+    let mut manager = DiskManager::open(&dir.0).unwrap();
+
+    assert_eq!(manager.allocate_page(RelationId(1)).unwrap(), PageId(1));
+
+    let content = std::fs::read(dir.0.join("rel_1.0")).unwrap();
+    assert_eq!(content.len(), 2 * PAGE_SIZE);
+    assert!(content[PAGE_SIZE..].iter().all(|&b| b == 0));
+}
+
+#[test]
+fn allocate_page_moves_to_next_segment_when_full() {
+    let dir = TestDir::new("allocate_page_next_segment");
+    dir.create_file("rel_1.0")
+        .set_len(SEGMENT_SIZE as u64)
+        .unwrap();
+    let mut manager = DiskManager::open(&dir.0).unwrap();
+
+    let page = manager.allocate_page(RelationId(1)).unwrap();
+
+    assert_eq!(page, PageId(PAGES_PER_SEGMENT as u64));
+    assert_eq!(
+        std::fs::metadata(dir.0.join("rel_1.0")).unwrap().len(),
+        SEGMENT_SIZE as u64
+    );
+    assert_eq!(
+        std::fs::metadata(dir.0.join("rel_1.1")).unwrap().len(),
+        PAGE_SIZE as u64
+    );
+}
+
+#[test]
+fn allocate_page_marks_segment_unsynced() {
+    let dir = TestDir::new("allocate_page_unsynced");
+    let mut manager = DiskManager::open(&dir.0).unwrap();
+
+    manager.allocate_page(RelationId(1)).unwrap();
+
+    assert!(manager.unsynced.contains(&(RelationId(1), 0)));
+}
+
+#[test]
+fn allocate_page_failure_changes_nothing() {
+    // Without the root directory the segment file cannot be created
+    let dir = TestDir::new("allocate_page_failure");
+    let mut manager = DiskManager::open(&dir.0).unwrap();
+    std::fs::remove_dir_all(&dir.0).unwrap();
+
+    let error = manager.allocate_page(RelationId(1)).err();
+
+    assert!(matches!(error, Some(StorageError::Io(_))));
+    assert!(manager.files.is_empty());
+    assert!(manager.unsynced.is_empty());
+    assert_eq!(manager.number_of_pages(RelationId(1)), 0);
+}
+
+#[test]
 fn number_of_pages_is_zero_for_unknown_relation() {
     let dir = TestDir::new("number_of_pages_unknown");
     let manager = DiskManager::open(&dir.0).unwrap();

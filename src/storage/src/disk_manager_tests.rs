@@ -870,6 +870,91 @@ fn allocate_extent_failure_changes_nothing() {
 }
 
 #[test]
+fn sync_with_nothing_unsynced_is_ok() {
+    let dir = TestDir::new("sync_nothing");
+    let mut manager = DiskManager::open(&dir.0).unwrap();
+
+    assert!(manager.unsynced.is_empty());
+    manager.sync().unwrap();
+    manager.sync().unwrap();
+}
+
+#[test]
+fn sync_does_not_mark_segments_found_by_open() {
+    // Files found by open were already on disk, so there is nothing to sync
+    let dir = TestDir::new("sync_open");
+    dir.create_file("rel_1.0")
+        .set_len(2 * PAGE_SIZE as u64)
+        .unwrap();
+
+    let manager = DiskManager::open(&dir.0).unwrap();
+
+    assert!(manager.unsynced.is_empty());
+}
+
+#[test]
+fn sync_clears_unsynced_segments() {
+    let dir = TestDir::new("sync_clears");
+    let mut manager = DiskManager::open(&dir.0).unwrap();
+    let page = manager.allocate_page(RelationId(1)).unwrap();
+    manager
+        .write_page(RelationId(1), page, &[0xAB; PAGE_SIZE])
+        .unwrap();
+
+    manager.sync().unwrap();
+
+    assert!(manager.unsynced.is_empty());
+}
+
+#[test]
+fn sync_clears_every_segment_and_relation() {
+    let dir = TestDir::new("sync_clears_all");
+    dir.create_file("rel_1.0")
+        .set_len(SEGMENT_SIZE as u64 - PAGE_SIZE as u64)
+        .unwrap();
+    let mut manager = DiskManager::open(&dir.0).unwrap();
+    manager.allocate_extent(RelationId(1), 2).unwrap();
+    manager.allocate_page(RelationId(2)).unwrap();
+    assert_eq!(manager.unsynced.len(), 3);
+
+    manager.sync().unwrap();
+
+    assert!(manager.unsynced.is_empty());
+}
+
+#[test]
+fn sync_keeps_files_open_and_usable() {
+    let dir = TestDir::new("sync_keeps_files");
+    let mut manager = DiskManager::open(&dir.0).unwrap();
+    let page = manager.allocate_page(RelationId(1)).unwrap();
+
+    manager.sync().unwrap();
+
+    assert_eq!(manager.files.len(), 1);
+    manager
+        .write_page(RelationId(1), page, &[0xAB; PAGE_SIZE])
+        .unwrap();
+    assert!(manager.unsynced.contains(&(RelationId(1), 0)));
+}
+
+#[test]
+fn sync_keeps_written_data() {
+    let dir = TestDir::new("sync_keeps_data");
+    let mut manager = DiskManager::open(&dir.0).unwrap();
+    manager.allocate_extent(RelationId(1), 2).unwrap();
+    manager
+        .write_page(RelationId(1), PageId(1), &[0xAB; PAGE_SIZE])
+        .unwrap();
+
+    manager.sync().unwrap();
+
+    let content = std::fs::read(dir.0.join("rel_1.0")).unwrap();
+    assert_eq!(content.len(), 2 * PAGE_SIZE);
+    assert!(content[..PAGE_SIZE].iter().all(|&b| b == 0));
+    assert!(content[PAGE_SIZE..].iter().all(|&b| b == 0xAB));
+}
+
+#[test]
 fn number_of_pages_is_zero_for_unknown_relation() {
     let dir = TestDir::new("number_of_pages_unknown");
     let manager = DiskManager::open(&dir.0).unwrap();

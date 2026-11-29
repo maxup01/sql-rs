@@ -39,6 +39,154 @@ fn read_all(file: &File) -> Vec<u8> {
 }
 
 #[test]
+fn open_fails_when_directory_does_not_exist() {
+    let dir = TestDir::new("open_missing_directory");
+    let missing = dir.0.join("missing");
+
+    let error = DiskManager::open(&missing).err();
+
+    assert!(matches!(error, Some(StorageError::TableDirectoryNotFound(path)) if path == missing));
+}
+
+#[test]
+fn open_fails_when_root_is_a_file() {
+    let dir = TestDir::new("open_root_is_file");
+    dir.create_file("not_a_directory");
+
+    let error = DiskManager::open(dir.0.join("not_a_directory")).err();
+
+    assert!(matches!(error, Some(StorageError::Io(_))));
+}
+
+#[test]
+fn open_empty_directory_has_no_pages() {
+    let dir = TestDir::new("open_empty");
+
+    let manager = DiskManager::open(&dir.0).unwrap();
+
+    assert_eq!(manager.number_of_pages(RelationId(1)), 0);
+}
+
+#[test]
+fn open_counts_pages_of_segment() {
+    let dir = TestDir::new("open_counts_pages");
+    dir.create_file("rel_1.0")
+        .set_len(3 * PAGE_SIZE as u64)
+        .unwrap();
+
+    let manager = DiskManager::open(&dir.0).unwrap();
+
+    assert_eq!(manager.number_of_pages(RelationId(1)), 3);
+}
+
+#[test]
+fn open_ignores_partial_page() {
+    // A partial page is left by a torn allocation and is never handed out
+    let dir = TestDir::new("open_partial_page");
+    dir.create_file("rel_1.0")
+        .set_len(2 * PAGE_SIZE as u64 + 100)
+        .unwrap();
+
+    let manager = DiskManager::open(&dir.0).unwrap();
+
+    assert_eq!(manager.number_of_pages(RelationId(1)), 2);
+}
+
+#[test]
+fn open_sums_pages_across_segments() {
+    // set_len creates sparse files, so a full 1GB segment takes no real space
+    let dir = TestDir::new("open_sums_segments");
+    dir.create_file("rel_1.0")
+        .set_len(SEGMENT_SIZE as u64)
+        .unwrap();
+    dir.create_file("rel_1.1")
+        .set_len(2 * PAGE_SIZE as u64)
+        .unwrap();
+
+    let manager = DiskManager::open(&dir.0).unwrap();
+
+    assert_eq!(
+        manager.number_of_pages(RelationId(1)),
+        PAGES_PER_SEGMENT as u64 + 2
+    );
+}
+
+#[test]
+fn open_counts_relations_separately() {
+    let dir = TestDir::new("open_separate_relations");
+    dir.create_file("rel_1.0")
+        .set_len(PAGE_SIZE as u64)
+        .unwrap();
+    dir.create_file("rel_2.0")
+        .set_len(4 * PAGE_SIZE as u64)
+        .unwrap();
+
+    let manager = DiskManager::open(&dir.0).unwrap();
+
+    assert_eq!(manager.number_of_pages(RelationId(1)), 1);
+    assert_eq!(manager.number_of_pages(RelationId(2)), 4);
+    assert_eq!(manager.number_of_pages(RelationId(3)), 0);
+}
+
+#[test]
+fn open_ignores_files_that_are_not_segments() {
+    let dir = TestDir::new("open_ignores_other_files");
+    dir.create_file("LOCK").set_len(PAGE_SIZE as u64).unwrap();
+    dir.create_file("rel_1.0.tmp")
+        .set_len(PAGE_SIZE as u64)
+        .unwrap();
+    dir.create_file("rel_abc.0")
+        .set_len(PAGE_SIZE as u64)
+        .unwrap();
+
+    let manager = DiskManager::open(&dir.0).unwrap();
+
+    assert_eq!(manager.number_of_pages(RelationId(1)), 0);
+}
+
+#[test]
+fn open_ignores_directories_named_like_segments() {
+    let dir = TestDir::new("open_ignores_directories");
+    std::fs::create_dir(dir.0.join("rel_1.0")).unwrap();
+
+    let manager = DiskManager::open(&dir.0).unwrap();
+
+    assert_eq!(manager.number_of_pages(RelationId(1)), 0);
+}
+
+#[test]
+fn open_makes_existing_pages_readable() {
+    let dir = TestDir::new("open_existing_readable");
+    let file = dir.create_file("rel_1.0");
+    file.write_all_at(&[0x11; PAGE_SIZE], 0).unwrap();
+    file.write_all_at(&[0x22; PAGE_SIZE], PAGE_SIZE as u64)
+        .unwrap();
+    drop(file);
+
+    let manager = DiskManager::open(&dir.0).unwrap();
+
+    let mut buf = [0u8; PAGE_SIZE];
+    manager
+        .read_page(RelationId(1), PageId(1), &mut buf)
+        .unwrap();
+    assert!(buf.iter().all(|&b| b == 0x22));
+}
+
+#[test]
+fn open_sees_pages_allocated_before_reopen() {
+    let dir = TestDir::new("open_after_allocate");
+
+    let mut manager = DiskManager::open(&dir.0).unwrap();
+    manager.allocate_page(RelationId(1)).unwrap();
+    manager.allocate_extent(RelationId(1), 4).unwrap();
+    drop(manager);
+
+    let manager = DiskManager::open(&dir.0).unwrap();
+
+    assert_eq!(manager.number_of_pages(RelationId(1)), 5);
+}
+
+#[test]
 fn zero_pages_writes_one_page_to_empty_file() {
     let dir = TestDir::new("zero_pages_one_page");
     let file = dir.create_file("rel_1.0");

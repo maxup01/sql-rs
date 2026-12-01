@@ -1,5 +1,9 @@
 use super::*;
 
+// =============================================================================
+// Helpers
+// =============================================================================
+
 // Temporary directory removed when dropped, so a failing test doesn't leave files behind.
 // The test name keeps directories of tests running in parallel apart
 struct TestDir(PathBuf);
@@ -37,6 +41,10 @@ fn read_all(file: &File) -> Vec<u8> {
     file.read_exact_at(&mut buf, 0).unwrap();
     buf
 }
+
+// =============================================================================
+// DiskManager::open
+// =============================================================================
 
 #[test]
 fn open_fails_when_directory_does_not_exist() {
@@ -185,6 +193,10 @@ fn open_sees_pages_allocated_before_reopen() {
 
     assert_eq!(manager.number_of_pages(RelationId(1)), 5);
 }
+
+// =============================================================================
+// DiskManager::read_page
+// =============================================================================
 
 #[test]
 fn read_page_reads_zeroed_allocated_page() {
@@ -349,6 +361,10 @@ fn read_page_rejects_page_of_missing_segment_file() {
         })
     ));
 }
+
+// =============================================================================
+// DiskManager::write_page
+// =============================================================================
 
 #[test]
 fn write_page_can_be_read_back() {
@@ -533,6 +549,10 @@ fn write_page_rejected_does_not_mark_unsynced() {
     assert!(manager.unsynced.is_empty());
 }
 
+// =============================================================================
+// DiskManager::allocate_page
+// =============================================================================
+
 #[test]
 fn allocate_page_returns_consecutive_page_ids() {
     let dir = TestDir::new("allocate_page_consecutive");
@@ -670,6 +690,10 @@ fn allocate_page_failure_changes_nothing() {
     assert!(manager.unsynced.is_empty());
     assert_eq!(manager.number_of_pages(RelationId(1)), 0);
 }
+
+// =============================================================================
+// DiskManager::allocate_extent
+// =============================================================================
 
 #[test]
 fn allocate_extent_returns_first_page_of_extent() {
@@ -869,6 +893,10 @@ fn allocate_extent_failure_changes_nothing() {
     assert_eq!(manager.number_of_pages(RelationId(1)), 0);
 }
 
+// =============================================================================
+// DiskManager::sync
+// =============================================================================
+
 #[test]
 fn sync_with_nothing_unsynced_is_ok() {
     let dir = TestDir::new("sync_nothing");
@@ -953,6 +981,10 @@ fn sync_keeps_written_data() {
     assert!(content[..PAGE_SIZE].iter().all(|&b| b == 0));
     assert!(content[PAGE_SIZE..].iter().all(|&b| b == 0xAB));
 }
+
+// =============================================================================
+// DiskManager::number_of_pages
+// =============================================================================
 
 #[test]
 fn number_of_pages_is_zero_for_unknown_relation() {
@@ -1059,6 +1091,10 @@ fn number_of_pages_does_not_change_on_failed_allocation() {
 
     assert_eq!(manager.number_of_pages(RelationId(1)), 0);
 }
+
+// =============================================================================
+// DiskManager::segment_file
+// =============================================================================
 
 #[test]
 fn segment_file_creates_missing_file_when_asked() {
@@ -1196,6 +1232,10 @@ fn segment_file_does_not_change_page_count() {
     assert_eq!(manager.number_of_pages(RelationId(1)), 0);
 }
 
+// =============================================================================
+// zero_pages
+// =============================================================================
+
 #[test]
 fn zero_pages_writes_one_page_to_empty_file() {
     let dir = TestDir::new("zero_pages_one_page");
@@ -1260,6 +1300,10 @@ fn zero_pages_returns_error_and_keeps_length_when_write_fails() {
     assert!(content.iter().all(|&b| b == 0xAB));
 }
 
+// =============================================================================
+// segment_name
+// =============================================================================
+
 #[test]
 fn formats_segment_name() {
     assert_eq!(segment_name(RelationId(17), 0), "rel_17.0");
@@ -1300,6 +1344,10 @@ fn distinct_segments_have_distinct_names() {
         segment_name(RelationId(18), 0)
     );
 }
+
+// =============================================================================
+// parse_segment_name
+// =============================================================================
 
 #[test]
 fn parses_valid_segment_name() {

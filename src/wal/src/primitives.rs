@@ -42,3 +42,7 @@ pub enum PageChange {
         n: u64,
     },
 }
+
+#[cfg(test)]
+#[path = "primitives_tests.rs"]
+mod tests;

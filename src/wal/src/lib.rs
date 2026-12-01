@@ -6,5 +6,5 @@ mod primitives;
 
 pub use error::{Result, WALError};
 pub use iterator::WALIterator;
-pub use manager::WALManager;
-pub use primitives::{TransactionId, WALEntry, WALRecord};
+pub use manager::{PageWALManager, WALManager};
+pub use primitives::{PageChange, TransactionId, WALEntry, WALRecord};

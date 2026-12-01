@@ -1,5 +1,5 @@
 use crate::{
-    WALEntry, WALError, WALIterator, WALRecord,
+    PageChange, WALEntry, WALError, WALIterator, WALRecord,
     frame::{FRAME_HEADER_SIZE, MAX_RECORD_SIZE, read_frame},
 };
 use bitcode::{Decode, Encode};
@@ -13,7 +13,6 @@ use std::{
 
 // T is the type stored in WALRecord::Data, e.g. a page change defined by storage
 pub struct WALManager<T> {
-    root: PathBuf,
     path_to_file: PathBuf,
     file: File,
     // LSN of the next record, which is its byte position in the active file
@@ -21,6 +20,9 @@ pub struct WALManager<T> {
     flushed_lsn: LogSequenceNumber,
     _record: PhantomData<T>,
 }
+
+// Physical WAL whose data records are changes of pages, used by storage
+pub type PageWALManager = WALManager<PageChange>;
 
 impl<T: Encode + for<'a> Decode<'a>> WALManager<T> {
     pub fn open<P: AsRef<Path>>(root: P) -> crate::Result<Self> {
@@ -67,7 +69,6 @@ impl<T: Encode + for<'a> Decode<'a>> WALManager<T> {
         let next_lsn = LogSequenceNumber(file.seek(SeekFrom::Start(valid_end))?);
 
         Ok(Self {
-            root: path,
             path_to_file,
             file,
             next_lsn,

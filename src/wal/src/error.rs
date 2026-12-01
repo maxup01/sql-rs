@@ -18,3 +18,7 @@ pub enum WALError {
 }
 
 pub type Result<T> = std::result::Result<T, WALError>;
+
+#[cfg(test)]
+#[path = "error_tests.rs"]
+mod tests;

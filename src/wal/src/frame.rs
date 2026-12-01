@@ -44,3 +44,7 @@ pub(crate) fn read_frame(
 
     Ok(Some((payload, record_end)))
 }
+
+#[cfg(test)]
+#[path = "frame_tests.rs"]
+mod tests;

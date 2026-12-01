@@ -68,3 +68,7 @@ impl<T: for<'a> Decode<'a>> Iterator for WALIterator<T> {
         result
     }
 }
+
+#[cfg(test)]
+#[path = "iterator_tests.rs"]
+mod tests;

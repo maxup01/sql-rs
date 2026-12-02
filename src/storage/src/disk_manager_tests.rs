@@ -660,6 +660,34 @@ fn allocate_page_failure_changes_nothing() {
     assert_eq!(manager.number_of_pages(RelationId(1)), 0);
 }
 
+#[test]
+fn allocate_page_allocates_last_page_below_u64_max() {
+    // The page count u64::MAX - 1 leaves room for exactly one page, PageId(u64::MAX - 1)
+    let dir = TestDir::new("allocate_page_last_page");
+    let mut manager = DiskManager::open(dir.path()).unwrap();
+    manager.page_numbers.insert(RelationId(1), u64::MAX - 1);
+
+    let page = manager.allocate_page(RelationId(1)).unwrap();
+
+    assert_eq!(page, PageId(u64::MAX - 1));
+    assert_eq!(manager.number_of_pages(RelationId(1)), u64::MAX);
+}
+
+#[test]
+fn allocate_page_rejects_full_relation() {
+    let dir = TestDir::new("allocate_page_full");
+    let mut manager = DiskManager::open(dir.path()).unwrap();
+    manager.page_numbers.insert(RelationId(1), u64::MAX);
+
+    let error = manager.allocate_page(RelationId(1)).err();
+
+    assert!(matches!(error, Some(StorageError::RelationFull(RelationId(1)))));
+    assert_eq!(manager.number_of_pages(RelationId(1)), u64::MAX);
+    assert!(manager.files.is_empty());
+    assert!(manager.unsynced.is_empty());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
 // =============================================================================
 // DiskManager::allocate_extent
 // =============================================================================
@@ -860,6 +888,34 @@ fn allocate_extent_failure_changes_nothing() {
     assert!(manager.files.is_empty());
     assert!(manager.unsynced.is_empty());
     assert_eq!(manager.number_of_pages(RelationId(1)), 0);
+}
+
+#[test]
+fn allocate_extent_fills_relation_up_to_u64_max() {
+    let dir = TestDir::new("allocate_extent_up_to_max");
+    let mut manager = DiskManager::open(dir.path()).unwrap();
+    manager.page_numbers.insert(RelationId(1), u64::MAX - 3);
+
+    let first = manager.allocate_extent(RelationId(1), 3).unwrap();
+
+    assert_eq!(first, PageId(u64::MAX - 3));
+    assert_eq!(manager.number_of_pages(RelationId(1)), u64::MAX);
+}
+
+#[test]
+fn allocate_extent_rejects_extent_past_u64_max() {
+    // One page would still fit, but the extent is all or nothing
+    let dir = TestDir::new("allocate_extent_past_max");
+    let mut manager = DiskManager::open(dir.path()).unwrap();
+    manager.page_numbers.insert(RelationId(1), u64::MAX - 1);
+
+    let error = manager.allocate_extent(RelationId(1), 2).err();
+
+    assert!(matches!(error, Some(StorageError::RelationFull(RelationId(1)))));
+    assert_eq!(manager.number_of_pages(RelationId(1)), u64::MAX - 1);
+    assert!(manager.files.is_empty());
+    assert!(manager.unsynced.is_empty());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
 // =============================================================================

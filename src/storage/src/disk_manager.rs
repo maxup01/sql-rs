@@ -115,6 +115,12 @@ impl DiskManager {
 
     pub fn allocate_page(&mut self, rel_id: RelationId) -> crate::Result<PageId> {
         let page = *self.page_numbers.get(&rel_id).unwrap_or(&0);
+
+        // The page count is a u64, so the last page a relation can have is u64::MAX - 1.
+        let Some(pages) = page.checked_add(1) else {
+            return Err(StorageError::RelationFull(rel_id));
+        };
+
         let segment = page / PAGES_PER_SEGMENT as u64;
         let offset = (page % PAGES_PER_SEGMENT as u64) * PAGE_SIZE as u64;
 
@@ -122,7 +128,7 @@ impl DiskManager {
         let file = self.segment_file(rel_id, segment, true)?;
         zero_pages(file, offset, 1)?;
 
-        self.page_numbers.insert(rel_id, page + 1);
+        self.page_numbers.insert(rel_id, pages);
 
         let _ = self.unsynced.insert((rel_id, segment));
 
@@ -137,6 +143,13 @@ impl DiskManager {
         }
 
         let first_page = *self.page_numbers.get(&rel_id).unwrap_or(&0);
+
+        // Every page of the extent is below first_page + n, so checking the sum once
+        // also keeps first_page + allocated in the loop from overflowing
+        let Some(pages) = first_page.checked_add(n) else {
+            return Err(StorageError::RelationFull(rel_id));
+        };
+
         let mut written_parts: Vec<(u64, u64)> = Vec::new();
         let mut allocated = 0;
         let mut unsynced = HashSet::new();
@@ -167,7 +180,7 @@ impl DiskManager {
             allocated += count;
         }
 
-        self.page_numbers.insert(rel_id, first_page + n);
+        self.page_numbers.insert(rel_id, pages);
 
         self.unsynced.extend(unsynced);
 

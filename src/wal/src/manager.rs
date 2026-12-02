@@ -151,5 +151,10 @@ fn wal_file_name(number: u64) -> String {
 }
 
 fn parse_wal_file_name(name: &str) -> Option<u64> {
-    name.strip_prefix("wal_")?.parse().ok()
+    let number = name.strip_prefix("wal_")?.parse().ok()?;
+    (wal_file_name(number) == name).then_some(number)
 }
+
+#[cfg(test)]
+#[path = "manager_tests.rs"]
+mod tests;

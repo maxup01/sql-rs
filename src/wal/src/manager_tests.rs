@@ -1,4 +1,6 @@
 use super::*;
+use crate::TransactionId;
+use common::{PageId, RelationId};
 use test_utils::TestDir;
 
 // Checksums were computed with Python's zlib.crc32
@@ -320,6 +322,229 @@ fn open_does_not_touch_older_wal_files() {
     assert_eq!(
         std::fs::read(dir.path().join("wal_0000000000")).unwrap(),
         older
+    );
+}
+
+// =============================================================================
+// WALManager::append
+// =============================================================================
+
+#[test]
+fn append_writes_hand_written_frames() {
+    // The frames append writes must match the hand-written ones byte for byte,
+    // including the LSN inside each entry
+    let dir = TestDir::new("append_frames");
+    let mut manager = PageWALManager::open(dir.path()).unwrap();
+
+    manager.append(WALRecord::Commit(TransactionId(7))).unwrap();
+    manager
+        .append(WALRecord::Data {
+            transaction_id: TransactionId(7),
+            change: PageChange::AllocateExtent {
+                rel_id: RelationId(1),
+                first_page: PageId(0),
+                n: 4,
+            },
+        })
+        .unwrap();
+    manager
+        .append(WALRecord::Checkpoint {
+            redo_from: LogSequenceNumber(0),
+        })
+        .unwrap();
+
+    assert_eq!(
+        std::fs::read(dir.path().join("wal_0000000000")).unwrap(),
+        [COMMIT_FRAME.as_slice(), &EXTENT_FRAME, &CHECKPOINT_FRAME].concat()
+    );
+}
+
+#[test]
+fn append_returns_lsn_of_each_record() {
+    let dir = TestDir::new("append_returns_lsn");
+    let mut manager = PageWALManager::open(dir.path()).unwrap();
+
+    let first = manager.append(WALRecord::Commit(TransactionId(7))).unwrap();
+    let second = manager
+        .append(WALRecord::Data {
+            transaction_id: TransactionId(7),
+            change: PageChange::AllocateExtent {
+                rel_id: RelationId(1),
+                first_page: PageId(0),
+                n: 4,
+            },
+        })
+        .unwrap();
+    let third = manager
+        .append(WALRecord::Checkpoint {
+            redo_from: LogSequenceNumber(0),
+        })
+        .unwrap();
+
+    assert_eq!(first, LogSequenceNumber(0));
+    assert_eq!(second, LogSequenceNumber(13));
+    assert_eq!(third, LogSequenceNumber(33));
+    assert_eq!(manager.next_lsn, LogSequenceNumber(46));
+}
+
+#[test]
+fn append_continues_after_existing_log() {
+    let dir = TestDir::new("append_after_existing");
+    std::fs::write(dir.path().join("wal_0000000000"), COMMIT_FRAME).unwrap();
+    let mut manager = PageWALManager::open(dir.path()).unwrap();
+
+    let lsn = manager
+        .append(WALRecord::Data {
+            transaction_id: TransactionId(7),
+            change: PageChange::AllocateExtent {
+                rel_id: RelationId(1),
+                first_page: PageId(0),
+                n: 4,
+            },
+        })
+        .unwrap();
+
+    assert_eq!(lsn, LogSequenceNumber(13));
+    assert_eq!(
+        std::fs::read(dir.path().join("wal_0000000000")).unwrap(),
+        [COMMIT_FRAME.as_slice(), &EXTENT_FRAME].concat()
+    );
+}
+
+#[test]
+fn append_overwrites_torn_tail_cut_by_open() {
+    let dir = TestDir::new("append_after_torn_tail");
+    std::fs::write(
+        dir.path().join("wal_0000000000"),
+        [COMMIT_FRAME.as_slice(), &CHECKPOINT_FRAME[..9]].concat(),
+    )
+    .unwrap();
+    let mut manager = PageWALManager::open(dir.path()).unwrap();
+
+    let lsn = manager
+        .append(WALRecord::Data {
+            transaction_id: TransactionId(7),
+            change: PageChange::AllocateExtent {
+                rel_id: RelationId(1),
+                first_page: PageId(0),
+                n: 4,
+            },
+        })
+        .unwrap();
+
+    assert_eq!(lsn, LogSequenceNumber(13));
+    assert_eq!(
+        std::fs::read(dir.path().join("wal_0000000000")).unwrap(),
+        [COMMIT_FRAME.as_slice(), &EXTENT_FRAME].concat()
+    );
+}
+
+#[test]
+fn append_is_readable_after_reopen() {
+    let dir = TestDir::new("append_reopen");
+    let mut manager = PageWALManager::open(dir.path()).unwrap();
+    manager.append(WALRecord::Commit(TransactionId(7))).unwrap();
+    manager.append(WALRecord::Commit(TransactionId(8))).unwrap();
+    drop(manager);
+
+    let manager = PageWALManager::open(dir.path()).unwrap();
+    let entries = manager
+        .iter_from(LogSequenceNumber(0))
+        .unwrap()
+        .collect::<crate::Result<Vec<_>>>()
+        .unwrap();
+
+    assert_eq!(manager.next_lsn, LogSequenceNumber(26));
+    assert!(matches!(
+        entries.as_slice(),
+        [
+            WALEntry {
+                log_sequence_number: LogSequenceNumber(0),
+                record: WALRecord::Commit(TransactionId(7)),
+            },
+            WALEntry {
+                log_sequence_number: LogSequenceNumber(13),
+                record: WALRecord::Commit(TransactionId(8)),
+            },
+        ]
+    ));
+}
+
+#[test]
+fn append_does_not_flush() {
+    // Appended records are only handed to the OS, flush makes them durable
+    let dir = TestDir::new("append_no_flush");
+    let mut manager = PageWALManager::open(dir.path()).unwrap();
+
+    manager.append(WALRecord::Commit(TransactionId(7))).unwrap();
+
+    assert_eq!(manager.flushed_lsn, LogSequenceNumber(0));
+}
+
+#[test]
+fn append_rejects_record_over_max_record_size() {
+    let dir = TestDir::new("append_too_big");
+    std::fs::write(dir.path().join("wal_0000000000"), COMMIT_FRAME).unwrap();
+    let mut manager = PageWALManager::open(dir.path()).unwrap();
+
+    let error = manager
+        .append(WALRecord::Data {
+            transaction_id: TransactionId(7),
+            change: PageChange::FullPage {
+                rel_id: RelationId(1),
+                page: PageId(0),
+                image: (0..32_768).map(|i| i as u8).collect(),
+            },
+        })
+        .err();
+
+    assert!(matches!(
+        error,
+        Some(WALError::InvalidRecordSize { size, max: 32_768 }) if size > 32_768
+    ));
+    assert_eq!(manager.next_lsn, LogSequenceNumber(13));
+    assert_eq!(
+        std::fs::read(dir.path().join("wal_0000000000")).unwrap(),
+        COMMIT_FRAME
+    );
+}
+
+#[test]
+fn append_after_rejected_record_uses_same_lsn() {
+    let dir = TestDir::new("append_after_rejected");
+    let mut manager = PageWALManager::open(dir.path()).unwrap();
+    let _ = manager.append(WALRecord::Data {
+        transaction_id: TransactionId(7),
+        change: PageChange::FullPage {
+            rel_id: RelationId(1),
+            page: PageId(0),
+            image: (0..32_768).map(|i| i as u8).collect(),
+        },
+    });
+
+    let lsn = manager.append(WALRecord::Commit(TransactionId(7))).unwrap();
+
+    assert_eq!(lsn, LogSequenceNumber(0));
+    assert_eq!(
+        std::fs::read(dir.path().join("wal_0000000000")).unwrap(),
+        COMMIT_FRAME
+    );
+}
+
+#[test]
+fn append_failed_write_keeps_lsn() {
+    // A read-only handle in place of the WAL file makes the write fail
+    let dir = TestDir::new("append_write_fails");
+    let mut manager = PageWALManager::open(dir.path()).unwrap();
+    manager.file = File::open(dir.path().join("wal_0000000000")).unwrap();
+
+    let error = manager.append(WALRecord::Commit(TransactionId(7))).err();
+
+    assert!(matches!(error, Some(WALError::Io(_))));
+    assert_eq!(manager.next_lsn, LogSequenceNumber(0));
+    assert_eq!(
+        std::fs::read(dir.path().join("wal_0000000000")).unwrap(),
+        []
     );
 }
 

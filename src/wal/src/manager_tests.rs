@@ -327,6 +327,23 @@ fn open_does_not_touch_older_wal_files() {
 }
 
 // =============================================================================
+// wal_file_name
+// =============================================================================
+
+#[test]
+fn wal_file_name_pads_number_to_ten_digits() {
+    assert_eq!(wal_file_name(0), "wal_0000000000");
+    assert_eq!(wal_file_name(42), "wal_0000000042");
+    assert_eq!(wal_file_name(9_999_999_999), "wal_9999999999");
+}
+
+#[test]
+fn wal_file_name_does_not_cut_longer_numbers() {
+    assert_eq!(wal_file_name(10_000_000_000), "wal_10000000000");
+    assert_eq!(wal_file_name(u64::MAX), "wal_18446744073709551615");
+}
+
+// =============================================================================
 // parse_wal_file_name
 // =============================================================================
 

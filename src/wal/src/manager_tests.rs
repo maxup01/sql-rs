@@ -327,6 +327,33 @@ fn open_does_not_touch_older_wal_files() {
 }
 
 // =============================================================================
+// WALManager::iter_from
+// =============================================================================
+
+#[test]
+fn iter_from_returns_iterator_starting_at_given_lsn() {
+    let dir = TestDir::new("iter_from_given_lsn");
+    std::fs::write(
+        dir.0.join("wal_0000000000"),
+        [COMMIT_FRAME.as_slice(), &EXTENT_FRAME, &CHECKPOINT_FRAME].concat(),
+    )
+    .unwrap();
+    let manager = PageWALManager::open(&dir.0).unwrap();
+
+    // The annotation fails to compile if iter_from returns another type
+    let mut iterator: WALIterator<PageChange> = manager.iter_from(LogSequenceNumber(13)).unwrap();
+
+    // The position is private to the iterator, so it is checked by the first entry
+    assert!(matches!(
+        iterator.next(),
+        Some(Ok(WALEntry {
+            log_sequence_number: LogSequenceNumber(13),
+            ..
+        }))
+    ));
+}
+
+// =============================================================================
 // find_valid_end
 // =============================================================================
 

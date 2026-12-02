@@ -327,6 +327,132 @@ fn open_does_not_touch_older_wal_files() {
 }
 
 // =============================================================================
+// find_valid_end
+// =============================================================================
+
+#[test]
+fn find_valid_end_of_empty_file_is_zero() {
+    let dir = TestDir::new("find_valid_end_empty");
+    std::fs::write(dir.0.join("wal_0000000000"), []).unwrap();
+    let file = File::open(dir.0.join("wal_0000000000")).unwrap();
+
+    assert_eq!(find_valid_end(&file).unwrap(), 0);
+}
+
+#[test]
+fn find_valid_end_of_valid_log_is_file_end() {
+    let dir = TestDir::new("find_valid_end_valid");
+    std::fs::write(
+        dir.0.join("wal_0000000000"),
+        [COMMIT_FRAME.as_slice(), &EXTENT_FRAME, &CHECKPOINT_FRAME].concat(),
+    )
+    .unwrap();
+    let file = File::open(dir.0.join("wal_0000000000")).unwrap();
+
+    assert_eq!(find_valid_end(&file).unwrap(), 46);
+}
+
+#[test]
+fn find_valid_end_stops_before_torn_last_frame() {
+    let dir = TestDir::new("find_valid_end_torn");
+    std::fs::write(
+        dir.0.join("wal_0000000000"),
+        [
+            COMMIT_FRAME.as_slice(),
+            &EXTENT_FRAME,
+            &CHECKPOINT_FRAME[..12],
+        ]
+        .concat(),
+    )
+    .unwrap();
+    let file = File::open(dir.0.join("wal_0000000000")).unwrap();
+
+    assert_eq!(find_valid_end(&file).unwrap(), 33);
+}
+
+#[test]
+fn find_valid_end_stops_before_partial_header() {
+    let dir = TestDir::new("find_valid_end_partial_header");
+    std::fs::write(
+        dir.0.join("wal_0000000000"),
+        [COMMIT_FRAME.as_slice(), &EXTENT_FRAME[..5]].concat(),
+    )
+    .unwrap();
+    let file = File::open(dir.0.join("wal_0000000000")).unwrap();
+
+    assert_eq!(find_valid_end(&file).unwrap(), 13);
+}
+
+#[test]
+fn find_valid_end_stops_before_zeroed_tail() {
+    let dir = TestDir::new("find_valid_end_zeroed_tail");
+    std::fs::write(
+        dir.0.join("wal_0000000000"),
+        [COMMIT_FRAME.as_slice(), &[0; 64]].concat(),
+    )
+    .unwrap();
+    let file = File::open(dir.0.join("wal_0000000000")).unwrap();
+
+    assert_eq!(find_valid_end(&file).unwrap(), 13);
+}
+
+#[test]
+fn find_valid_end_stops_at_first_damaged_frame() {
+    // The checkpoint frame after the damaged one is valid, but it is not reached
+    let dir = TestDir::new("find_valid_end_damaged");
+    let mut damaged = EXTENT_FRAME;
+    damaged[10] ^= 0x01;
+    std::fs::write(
+        dir.0.join("wal_0000000000"),
+        [COMMIT_FRAME.as_slice(), &damaged, &CHECKPOINT_FRAME].concat(),
+    )
+    .unwrap();
+    let file = File::open(dir.0.join("wal_0000000000")).unwrap();
+
+    assert_eq!(find_valid_end(&file).unwrap(), 13);
+}
+
+#[test]
+fn find_valid_end_counts_undecodable_frame_with_valid_checksum() {
+    // Only frames are checked, the payload is never decoded
+    let dir = TestDir::new("find_valid_end_undecodable");
+    std::fs::write(
+        dir.0.join("wal_0000000000"),
+        [COMMIT_FRAME.as_slice(), &UNDECODABLE_FRAME].concat(),
+    )
+    .unwrap();
+    let file = File::open(dir.0.join("wal_0000000000")).unwrap();
+
+    assert_eq!(find_valid_end(&file).unwrap(), 22);
+}
+
+#[test]
+fn find_valid_end_reads_from_start_wherever_the_cursor_is() {
+    let dir = TestDir::new("find_valid_end_cursor");
+    std::fs::write(
+        dir.0.join("wal_0000000000"),
+        [COMMIT_FRAME.as_slice(), &EXTENT_FRAME].concat(),
+    )
+    .unwrap();
+    let mut file = File::open(dir.0.join("wal_0000000000")).unwrap();
+    file.seek(SeekFrom::Start(20)).unwrap();
+
+    assert_eq!(find_valid_end(&file).unwrap(), 33);
+}
+
+#[test]
+fn find_valid_end_does_not_change_the_file() {
+    // Cutting the tail is up to open, find_valid_end only reads
+    let dir = TestDir::new("find_valid_end_read_only");
+    let log = [COMMIT_FRAME.as_slice(), &EXTENT_FRAME[..7]].concat();
+    std::fs::write(dir.0.join("wal_0000000000"), &log).unwrap();
+    let file = File::open(dir.0.join("wal_0000000000")).unwrap();
+
+    assert_eq!(find_valid_end(&file).unwrap(), 13);
+    assert_eq!(std::fs::read(dir.0.join("wal_0000000000")).unwrap(), log);
+}
+
+// =============================================================================
 // wal_file_name
 // =============================================================================
 

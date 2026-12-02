@@ -15,6 +15,9 @@ pub enum WALError {
 
     #[error("wal record at lsn {} has a valid checksum but could not be decoded", .0.0)]
     UndecodableRecord(LogSequenceNumber),
+
+    #[error("wal record of {size} bytes at lsn {} does not fit, its end would overflow", .lsn.0)]
+    RecordOverflow { lsn: LogSequenceNumber, size: usize },
 }
 
 pub type Result<T> = std::result::Result<T, WALError>;

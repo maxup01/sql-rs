@@ -74,6 +74,19 @@ fn undecodable_record_message() {
 }
 
 #[test]
+fn record_overflow_message() {
+    let error = WALError::RecordOverflow {
+        lsn: LogSequenceNumber(u64::MAX - 5),
+        size: 5,
+    };
+
+    assert_eq!(
+        error.to_string(),
+        "wal record of 5 bytes at lsn 18446744073709551610 does not fit, its end would overflow"
+    );
+}
+
+#[test]
 fn errors_without_source() {
     let errors = [
         WALError::WALDirectoryNotFound(PathBuf::from("/data/wal")),
@@ -82,6 +95,10 @@ fn errors_without_source() {
             max: 32_768,
         },
         WALError::UndecodableRecord(LogSequenceNumber(0)),
+        WALError::RecordOverflow {
+            lsn: LogSequenceNumber(0),
+            size: 5,
+        },
     ];
 
     for error in errors {

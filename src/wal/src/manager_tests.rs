@@ -549,6 +549,21 @@ fn append_failed_write_keeps_lsn() {
 }
 
 // =============================================================================
+// WALManager::flush
+// =============================================================================
+
+#[test]
+fn flush_makes_appended_record_durable() {
+    let dir = TestDir::new("flush_appended");
+    let mut manager = PageWALManager::open(dir.path()).unwrap();
+    let lsn = manager.append(WALRecord::Commit(TransactionId(7))).unwrap();
+
+    manager.flush(lsn).unwrap();
+
+    assert_eq!(manager.flushed_lsn, LogSequenceNumber(13));
+}
+
+// =============================================================================
 // WALManager::iter_from
 // =============================================================================
 

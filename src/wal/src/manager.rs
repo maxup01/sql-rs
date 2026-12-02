@@ -111,7 +111,7 @@ impl<T: Encode + for<'a> Decode<'a>> WALManager<T> {
     }
 
     pub fn flush(&mut self, up_to: LogSequenceNumber) -> crate::Result<()> {
-        if up_to <= self.flushed_lsn {
+        if up_to < self.flushed_lsn {
             return Ok(());
         }
 

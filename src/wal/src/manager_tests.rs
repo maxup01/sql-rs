@@ -1,4 +1,5 @@
 use super::*;
+use test_utils::TestDir;
 
 // Checksums were computed with Python's zlib.crc32
 
@@ -16,28 +17,6 @@ const CHECKPOINT_FRAME: [u8; 13] = [5, 0, 0, 0, 0x0E, 0xB9, 0x32, 0x04, 6, 33, 2
 // A frame with a valid checksum whose payload [0xFF] is not a WALEntry
 const UNDECODABLE_FRAME: [u8; 9] = [1, 0, 0, 0, 0x00, 0x00, 0x00, 0xFF, 0xFF];
 
-// Temporary directory removed when dropped, so a failing test doesn't leave files behind.
-// The test name keeps directories of tests running in parallel apart
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new(name: &str) -> Self {
-        let path =
-            std::env::temp_dir().join(format!("sql-rs-wal-manager-{}-{name}", std::process::id()));
-
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
-
-        Self(path)
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 // =============================================================================
 // WALManager::open
 // =============================================================================
@@ -45,7 +24,7 @@ impl Drop for TestDir {
 #[test]
 fn open_fails_when_directory_does_not_exist() {
     let dir = TestDir::new("open_missing_directory");
-    let missing = dir.0.join("missing");
+    let missing = dir.path().join("missing");
 
     let error = PageWALManager::open(&missing).err();
 
@@ -56,9 +35,9 @@ fn open_fails_when_directory_does_not_exist() {
 #[test]
 fn open_fails_when_root_is_a_file() {
     let dir = TestDir::new("open_root_is_file");
-    std::fs::write(dir.0.join("not_a_directory"), []).unwrap();
+    std::fs::write(dir.path().join("not_a_directory"), []).unwrap();
 
-    let error = PageWALManager::open(dir.0.join("not_a_directory")).err();
+    let error = PageWALManager::open(dir.path().join("not_a_directory")).err();
 
     assert!(matches!(error, Some(WALError::Io(_))));
 }
@@ -67,10 +46,13 @@ fn open_fails_when_root_is_a_file() {
 fn open_creates_first_wal_file_in_empty_directory() {
     let dir = TestDir::new("open_empty");
 
-    let manager = PageWALManager::open(&dir.0).unwrap();
+    let manager = PageWALManager::open(dir.path()).unwrap();
 
-    assert_eq!(manager.path_to_file, dir.0.join("wal_0000000000"));
-    assert_eq!(std::fs::read(dir.0.join("wal_0000000000")).unwrap(), []);
+    assert_eq!(manager.path_to_file, dir.path().join("wal_0000000000"));
+    assert_eq!(
+        std::fs::read(dir.path().join("wal_0000000000")).unwrap(),
+        []
+    );
     assert_eq!(manager.next_lsn, LogSequenceNumber(0));
     assert_eq!(manager.flushed_lsn, LogSequenceNumber(0));
 }
@@ -79,13 +61,16 @@ fn open_creates_first_wal_file_in_empty_directory() {
 fn open_continues_after_last_valid_frame() {
     let dir = TestDir::new("open_valid_log");
     let log = [COMMIT_FRAME.as_slice(), &EXTENT_FRAME, &CHECKPOINT_FRAME].concat();
-    std::fs::write(dir.0.join("wal_0000000000"), &log).unwrap();
+    std::fs::write(dir.path().join("wal_0000000000"), &log).unwrap();
 
-    let manager = PageWALManager::open(&dir.0).unwrap();
+    let manager = PageWALManager::open(dir.path()).unwrap();
 
     assert_eq!(manager.next_lsn, LogSequenceNumber(46));
     assert_eq!(manager.flushed_lsn, LogSequenceNumber(46));
-    assert_eq!(std::fs::read(dir.0.join("wal_0000000000")).unwrap(), log);
+    assert_eq!(
+        std::fs::read(dir.path().join("wal_0000000000")).unwrap(),
+        log
+    );
 }
 
 #[test]
@@ -93,12 +78,12 @@ fn open_places_cursor_at_next_lsn() {
     // append writes at the cursor, so it must be where the next frame starts
     let dir = TestDir::new("open_cursor");
     std::fs::write(
-        dir.0.join("wal_0000000000"),
+        dir.path().join("wal_0000000000"),
         [COMMIT_FRAME.as_slice(), &EXTENT_FRAME].concat(),
     )
     .unwrap();
 
-    let manager = PageWALManager::open(&dir.0).unwrap();
+    let manager = PageWALManager::open(dir.path()).unwrap();
 
     assert_eq!((&manager.file).stream_position().unwrap(), 33);
 }
@@ -108,7 +93,7 @@ fn open_cuts_torn_last_frame() {
     // The checkpoint frame lost its last byte, as after a crash during the write
     let dir = TestDir::new("open_torn_tail");
     std::fs::write(
-        dir.0.join("wal_0000000000"),
+        dir.path().join("wal_0000000000"),
         [
             COMMIT_FRAME.as_slice(),
             &EXTENT_FRAME,
@@ -118,11 +103,11 @@ fn open_cuts_torn_last_frame() {
     )
     .unwrap();
 
-    let manager = PageWALManager::open(&dir.0).unwrap();
+    let manager = PageWALManager::open(dir.path()).unwrap();
 
     assert_eq!(manager.next_lsn, LogSequenceNumber(33));
     assert_eq!(
-        std::fs::read(dir.0.join("wal_0000000000")).unwrap(),
+        std::fs::read(dir.path().join("wal_0000000000")).unwrap(),
         [COMMIT_FRAME.as_slice(), &EXTENT_FRAME].concat()
     );
 }
@@ -131,16 +116,16 @@ fn open_cuts_torn_last_frame() {
 fn open_cuts_partial_header() {
     let dir = TestDir::new("open_partial_header");
     std::fs::write(
-        dir.0.join("wal_0000000000"),
+        dir.path().join("wal_0000000000"),
         [COMMIT_FRAME.as_slice(), &EXTENT_FRAME[..5]].concat(),
     )
     .unwrap();
 
-    let manager = PageWALManager::open(&dir.0).unwrap();
+    let manager = PageWALManager::open(dir.path()).unwrap();
 
     assert_eq!(manager.next_lsn, LogSequenceNumber(13));
     assert_eq!(
-        std::fs::read(dir.0.join("wal_0000000000")).unwrap(),
+        std::fs::read(dir.path().join("wal_0000000000")).unwrap(),
         COMMIT_FRAME
     );
 }
@@ -149,16 +134,16 @@ fn open_cuts_partial_header() {
 fn open_cuts_zeroed_tail() {
     let dir = TestDir::new("open_zeroed_tail");
     std::fs::write(
-        dir.0.join("wal_0000000000"),
+        dir.path().join("wal_0000000000"),
         [COMMIT_FRAME.as_slice(), &[0; 64]].concat(),
     )
     .unwrap();
 
-    let manager = PageWALManager::open(&dir.0).unwrap();
+    let manager = PageWALManager::open(dir.path()).unwrap();
 
     assert_eq!(manager.next_lsn, LogSequenceNumber(13));
     assert_eq!(
-        std::fs::metadata(dir.0.join("wal_0000000000"))
+        std::fs::metadata(dir.path().join("wal_0000000000"))
             .unwrap()
             .len(),
         13
@@ -172,16 +157,16 @@ fn open_cuts_everything_after_damaged_frame() {
     let mut damaged = EXTENT_FRAME;
     damaged[10] ^= 0x01;
     std::fs::write(
-        dir.0.join("wal_0000000000"),
+        dir.path().join("wal_0000000000"),
         [COMMIT_FRAME.as_slice(), &damaged, &CHECKPOINT_FRAME].concat(),
     )
     .unwrap();
 
-    let manager = PageWALManager::open(&dir.0).unwrap();
+    let manager = PageWALManager::open(dir.path()).unwrap();
 
     assert_eq!(manager.next_lsn, LogSequenceNumber(13));
     assert_eq!(
-        std::fs::read(dir.0.join("wal_0000000000")).unwrap(),
+        std::fs::read(dir.path().join("wal_0000000000")).unwrap(),
         COMMIT_FRAME
     );
 }
@@ -192,15 +177,18 @@ fn open_cuts_whole_file_when_first_frame_is_damaged() {
     let mut damaged = COMMIT_FRAME;
     damaged[0] = 0;
     std::fs::write(
-        dir.0.join("wal_0000000000"),
+        dir.path().join("wal_0000000000"),
         [damaged.as_slice(), &EXTENT_FRAME].concat(),
     )
     .unwrap();
 
-    let manager = PageWALManager::open(&dir.0).unwrap();
+    let manager = PageWALManager::open(dir.path()).unwrap();
 
     assert_eq!(manager.next_lsn, LogSequenceNumber(0));
-    assert_eq!(std::fs::read(dir.0.join("wal_0000000000")).unwrap(), []);
+    assert_eq!(
+        std::fs::read(dir.path().join("wal_0000000000")).unwrap(),
+        []
+    );
 }
 
 #[test]
@@ -208,32 +196,35 @@ fn open_keeps_undecodable_frame_with_valid_checksum() {
     // open only checks frames, decoding is left to the iterator
     let dir = TestDir::new("open_undecodable");
     let log = [COMMIT_FRAME.as_slice(), &UNDECODABLE_FRAME].concat();
-    std::fs::write(dir.0.join("wal_0000000000"), &log).unwrap();
+    std::fs::write(dir.path().join("wal_0000000000"), &log).unwrap();
 
-    let manager = PageWALManager::open(&dir.0).unwrap();
+    let manager = PageWALManager::open(dir.path()).unwrap();
 
     assert_eq!(manager.next_lsn, LogSequenceNumber(22));
-    assert_eq!(std::fs::read(dir.0.join("wal_0000000000")).unwrap(), log);
+    assert_eq!(
+        std::fs::read(dir.path().join("wal_0000000000")).unwrap(),
+        log
+    );
 }
 
 #[test]
 fn open_twice_gives_the_same_state() {
     let dir = TestDir::new("open_twice");
     std::fs::write(
-        dir.0.join("wal_0000000000"),
+        dir.path().join("wal_0000000000"),
         [COMMIT_FRAME.as_slice(), &EXTENT_FRAME[..7]].concat(),
     )
     .unwrap();
 
-    let first = PageWALManager::open(&dir.0).unwrap();
+    let first = PageWALManager::open(dir.path()).unwrap();
     let first_lsn = first.next_lsn;
     drop(first);
-    let second = PageWALManager::open(&dir.0).unwrap();
+    let second = PageWALManager::open(dir.path()).unwrap();
 
     assert_eq!(first_lsn, LogSequenceNumber(13));
     assert_eq!(second.next_lsn, first_lsn);
     assert_eq!(
-        std::fs::read(dir.0.join("wal_0000000000")).unwrap(),
+        std::fs::read(dir.path().join("wal_0000000000")).unwrap(),
         COMMIT_FRAME
     );
 }
@@ -246,16 +237,16 @@ fn open_twice_gives_the_same_state() {
 fn open_uses_wal_file_with_greatest_number() {
     let dir = TestDir::new("open_newest_file");
     std::fs::write(
-        dir.0.join("wal_0000000000"),
+        dir.path().join("wal_0000000000"),
         [COMMIT_FRAME.as_slice(), &EXTENT_FRAME].concat(),
     )
     .unwrap();
-    std::fs::write(dir.0.join("wal_0000000002"), COMMIT_FRAME).unwrap();
-    std::fs::write(dir.0.join("wal_0000000001"), []).unwrap();
+    std::fs::write(dir.path().join("wal_0000000002"), COMMIT_FRAME).unwrap();
+    std::fs::write(dir.path().join("wal_0000000001"), []).unwrap();
 
-    let manager = PageWALManager::open(&dir.0).unwrap();
+    let manager = PageWALManager::open(dir.path()).unwrap();
 
-    assert_eq!(manager.path_to_file, dir.0.join("wal_0000000002"));
+    assert_eq!(manager.path_to_file, dir.path().join("wal_0000000002"));
     assert_eq!(manager.next_lsn, LogSequenceNumber(13));
 }
 
@@ -264,12 +255,12 @@ fn open_compares_wal_file_numbers_not_names() {
     // Past 10 digits the padding no longer helps: "wal_9999999999" sorts after
     // "wal_10000000000" as text, but the second one is the newer file
     let dir = TestDir::new("open_numeric_order");
-    std::fs::write(dir.0.join("wal_9999999999"), []).unwrap();
-    std::fs::write(dir.0.join("wal_10000000000"), COMMIT_FRAME).unwrap();
+    std::fs::write(dir.path().join("wal_9999999999"), []).unwrap();
+    std::fs::write(dir.path().join("wal_10000000000"), COMMIT_FRAME).unwrap();
 
-    let manager = PageWALManager::open(&dir.0).unwrap();
+    let manager = PageWALManager::open(dir.path()).unwrap();
 
-    assert_eq!(manager.path_to_file, dir.0.join("wal_10000000000"));
+    assert_eq!(manager.path_to_file, dir.path().join("wal_10000000000"));
     assert_eq!(manager.next_lsn, LogSequenceNumber(13));
 }
 
@@ -277,40 +268,43 @@ fn open_compares_wal_file_numbers_not_names() {
 fn open_ignores_wal_files_with_non_padded_names() {
     // "wal_10", "wal_007" and "wal_+7" are not names WALManager writes, so they don't count
     let dir = TestDir::new("open_non_padded_names");
-    std::fs::write(dir.0.join("wal_10"), COMMIT_FRAME).unwrap();
-    std::fs::write(dir.0.join("wal_007"), COMMIT_FRAME).unwrap();
-    std::fs::write(dir.0.join("wal_+7"), COMMIT_FRAME).unwrap();
+    std::fs::write(dir.path().join("wal_10"), COMMIT_FRAME).unwrap();
+    std::fs::write(dir.path().join("wal_007"), COMMIT_FRAME).unwrap();
+    std::fs::write(dir.path().join("wal_+7"), COMMIT_FRAME).unwrap();
 
-    let manager = PageWALManager::open(&dir.0).unwrap();
+    let manager = PageWALManager::open(dir.path()).unwrap();
 
-    assert_eq!(manager.path_to_file, dir.0.join("wal_0000000000"));
+    assert_eq!(manager.path_to_file, dir.path().join("wal_0000000000"));
     assert_eq!(manager.next_lsn, LogSequenceNumber(0));
-    assert!(!dir.0.join("wal_0000000010").exists());
-    assert_eq!(std::fs::read(dir.0.join("wal_10")).unwrap(), COMMIT_FRAME);
+    assert!(!dir.path().join("wal_0000000010").exists());
+    assert_eq!(
+        std::fs::read(dir.path().join("wal_10")).unwrap(),
+        COMMIT_FRAME
+    );
 }
 
 #[test]
 fn open_ignores_files_that_are_not_wal_files() {
     let dir = TestDir::new("open_ignores_other_files");
-    std::fs::write(dir.0.join("LOCK"), []).unwrap();
-    std::fs::write(dir.0.join("wal_0000000005.tmp"), []).unwrap();
-    std::fs::write(dir.0.join("wal_abc"), []).unwrap();
-    std::fs::write(dir.0.join("rel_1.0"), []).unwrap();
+    std::fs::write(dir.path().join("LOCK"), []).unwrap();
+    std::fs::write(dir.path().join("wal_0000000005.tmp"), []).unwrap();
+    std::fs::write(dir.path().join("wal_abc"), []).unwrap();
+    std::fs::write(dir.path().join("rel_1.0"), []).unwrap();
 
-    let manager = PageWALManager::open(&dir.0).unwrap();
+    let manager = PageWALManager::open(dir.path()).unwrap();
 
-    assert_eq!(manager.path_to_file, dir.0.join("wal_0000000000"));
-    assert!(dir.0.join("wal_0000000000").is_file());
+    assert_eq!(manager.path_to_file, dir.path().join("wal_0000000000"));
+    assert!(dir.path().join("wal_0000000000").is_file());
 }
 
 #[test]
 fn open_ignores_directories_named_like_wal_files() {
     let dir = TestDir::new("open_ignores_directories");
-    std::fs::create_dir(dir.0.join("wal_0000000005")).unwrap();
+    std::fs::create_dir(dir.path().join("wal_0000000005")).unwrap();
 
-    let manager = PageWALManager::open(&dir.0).unwrap();
+    let manager = PageWALManager::open(dir.path()).unwrap();
 
-    assert_eq!(manager.path_to_file, dir.0.join("wal_0000000000"));
+    assert_eq!(manager.path_to_file, dir.path().join("wal_0000000000"));
 }
 
 #[test]
@@ -318,12 +312,15 @@ fn open_does_not_touch_older_wal_files() {
     // Only the newest file is checked and cut, older ones are left as they are
     let dir = TestDir::new("open_older_files_untouched");
     let older = [COMMIT_FRAME.as_slice(), &EXTENT_FRAME[..7]].concat();
-    std::fs::write(dir.0.join("wal_0000000000"), &older).unwrap();
-    std::fs::write(dir.0.join("wal_0000000001"), COMMIT_FRAME).unwrap();
+    std::fs::write(dir.path().join("wal_0000000000"), &older).unwrap();
+    std::fs::write(dir.path().join("wal_0000000001"), COMMIT_FRAME).unwrap();
 
-    PageWALManager::open(&dir.0).unwrap();
+    PageWALManager::open(dir.path()).unwrap();
 
-    assert_eq!(std::fs::read(dir.0.join("wal_0000000000")).unwrap(), older);
+    assert_eq!(
+        std::fs::read(dir.path().join("wal_0000000000")).unwrap(),
+        older
+    );
 }
 
 // =============================================================================
@@ -334,11 +331,11 @@ fn open_does_not_touch_older_wal_files() {
 fn iter_from_returns_iterator_starting_at_given_lsn() {
     let dir = TestDir::new("iter_from_given_lsn");
     std::fs::write(
-        dir.0.join("wal_0000000000"),
+        dir.path().join("wal_0000000000"),
         [COMMIT_FRAME.as_slice(), &EXTENT_FRAME, &CHECKPOINT_FRAME].concat(),
     )
     .unwrap();
-    let manager = PageWALManager::open(&dir.0).unwrap();
+    let manager = PageWALManager::open(dir.path()).unwrap();
 
     // The annotation fails to compile if iter_from returns another type
     let mut iterator: WALIterator<PageChange> = manager.iter_from(LogSequenceNumber(13)).unwrap();
@@ -360,8 +357,8 @@ fn iter_from_returns_iterator_starting_at_given_lsn() {
 #[test]
 fn find_valid_end_of_empty_file_is_zero() {
     let dir = TestDir::new("find_valid_end_empty");
-    std::fs::write(dir.0.join("wal_0000000000"), []).unwrap();
-    let file = File::open(dir.0.join("wal_0000000000")).unwrap();
+    std::fs::write(dir.path().join("wal_0000000000"), []).unwrap();
+    let file = File::open(dir.path().join("wal_0000000000")).unwrap();
 
     assert_eq!(find_valid_end(&file).unwrap(), 0);
 }
@@ -370,11 +367,11 @@ fn find_valid_end_of_empty_file_is_zero() {
 fn find_valid_end_of_valid_log_is_file_end() {
     let dir = TestDir::new("find_valid_end_valid");
     std::fs::write(
-        dir.0.join("wal_0000000000"),
+        dir.path().join("wal_0000000000"),
         [COMMIT_FRAME.as_slice(), &EXTENT_FRAME, &CHECKPOINT_FRAME].concat(),
     )
     .unwrap();
-    let file = File::open(dir.0.join("wal_0000000000")).unwrap();
+    let file = File::open(dir.path().join("wal_0000000000")).unwrap();
 
     assert_eq!(find_valid_end(&file).unwrap(), 46);
 }
@@ -383,7 +380,7 @@ fn find_valid_end_of_valid_log_is_file_end() {
 fn find_valid_end_stops_before_torn_last_frame() {
     let dir = TestDir::new("find_valid_end_torn");
     std::fs::write(
-        dir.0.join("wal_0000000000"),
+        dir.path().join("wal_0000000000"),
         [
             COMMIT_FRAME.as_slice(),
             &EXTENT_FRAME,
@@ -392,7 +389,7 @@ fn find_valid_end_stops_before_torn_last_frame() {
         .concat(),
     )
     .unwrap();
-    let file = File::open(dir.0.join("wal_0000000000")).unwrap();
+    let file = File::open(dir.path().join("wal_0000000000")).unwrap();
 
     assert_eq!(find_valid_end(&file).unwrap(), 33);
 }
@@ -401,11 +398,11 @@ fn find_valid_end_stops_before_torn_last_frame() {
 fn find_valid_end_stops_before_partial_header() {
     let dir = TestDir::new("find_valid_end_partial_header");
     std::fs::write(
-        dir.0.join("wal_0000000000"),
+        dir.path().join("wal_0000000000"),
         [COMMIT_FRAME.as_slice(), &EXTENT_FRAME[..5]].concat(),
     )
     .unwrap();
-    let file = File::open(dir.0.join("wal_0000000000")).unwrap();
+    let file = File::open(dir.path().join("wal_0000000000")).unwrap();
 
     assert_eq!(find_valid_end(&file).unwrap(), 13);
 }
@@ -414,11 +411,11 @@ fn find_valid_end_stops_before_partial_header() {
 fn find_valid_end_stops_before_zeroed_tail() {
     let dir = TestDir::new("find_valid_end_zeroed_tail");
     std::fs::write(
-        dir.0.join("wal_0000000000"),
+        dir.path().join("wal_0000000000"),
         [COMMIT_FRAME.as_slice(), &[0; 64]].concat(),
     )
     .unwrap();
-    let file = File::open(dir.0.join("wal_0000000000")).unwrap();
+    let file = File::open(dir.path().join("wal_0000000000")).unwrap();
 
     assert_eq!(find_valid_end(&file).unwrap(), 13);
 }
@@ -430,11 +427,11 @@ fn find_valid_end_stops_at_first_damaged_frame() {
     let mut damaged = EXTENT_FRAME;
     damaged[10] ^= 0x01;
     std::fs::write(
-        dir.0.join("wal_0000000000"),
+        dir.path().join("wal_0000000000"),
         [COMMIT_FRAME.as_slice(), &damaged, &CHECKPOINT_FRAME].concat(),
     )
     .unwrap();
-    let file = File::open(dir.0.join("wal_0000000000")).unwrap();
+    let file = File::open(dir.path().join("wal_0000000000")).unwrap();
 
     assert_eq!(find_valid_end(&file).unwrap(), 13);
 }
@@ -444,11 +441,11 @@ fn find_valid_end_counts_undecodable_frame_with_valid_checksum() {
     // Only frames are checked, the payload is never decoded
     let dir = TestDir::new("find_valid_end_undecodable");
     std::fs::write(
-        dir.0.join("wal_0000000000"),
+        dir.path().join("wal_0000000000"),
         [COMMIT_FRAME.as_slice(), &UNDECODABLE_FRAME].concat(),
     )
     .unwrap();
-    let file = File::open(dir.0.join("wal_0000000000")).unwrap();
+    let file = File::open(dir.path().join("wal_0000000000")).unwrap();
 
     assert_eq!(find_valid_end(&file).unwrap(), 22);
 }
@@ -457,11 +454,11 @@ fn find_valid_end_counts_undecodable_frame_with_valid_checksum() {
 fn find_valid_end_reads_from_start_wherever_the_cursor_is() {
     let dir = TestDir::new("find_valid_end_cursor");
     std::fs::write(
-        dir.0.join("wal_0000000000"),
+        dir.path().join("wal_0000000000"),
         [COMMIT_FRAME.as_slice(), &EXTENT_FRAME].concat(),
     )
     .unwrap();
-    let mut file = File::open(dir.0.join("wal_0000000000")).unwrap();
+    let mut file = File::open(dir.path().join("wal_0000000000")).unwrap();
     file.seek(SeekFrom::Start(20)).unwrap();
 
     assert_eq!(find_valid_end(&file).unwrap(), 33);
@@ -472,11 +469,14 @@ fn find_valid_end_does_not_change_the_file() {
     // Cutting the tail is up to open, find_valid_end only reads
     let dir = TestDir::new("find_valid_end_read_only");
     let log = [COMMIT_FRAME.as_slice(), &EXTENT_FRAME[..7]].concat();
-    std::fs::write(dir.0.join("wal_0000000000"), &log).unwrap();
-    let file = File::open(dir.0.join("wal_0000000000")).unwrap();
+    std::fs::write(dir.path().join("wal_0000000000"), &log).unwrap();
+    let file = File::open(dir.path().join("wal_0000000000")).unwrap();
 
     assert_eq!(find_valid_end(&file).unwrap(), 13);
-    assert_eq!(std::fs::read(dir.0.join("wal_0000000000")).unwrap(), log);
+    assert_eq!(
+        std::fs::read(dir.path().join("wal_0000000000")).unwrap(),
+        log
+    );
 }
 
 // =============================================================================

@@ -8,3 +8,6 @@ bitcode = { workspace = true }
 thiserror = { workspace = true }
 common = { path = "../common" }
 crc32fast = { workspace = true }
+
+[dev-dependencies]
+test-utils = { path = "../test-utils" }

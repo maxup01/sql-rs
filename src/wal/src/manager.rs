@@ -6,7 +6,7 @@ use bitcode::{Decode, Encode};
 use common::LogSequenceNumber;
 use std::{
     fs::{File, OpenOptions},
-    io::{self, BufReader, Seek, SeekFrom, Write},
+    io::{BufReader, Seek, SeekFrom, Write},
     marker::PhantomData,
     path::{Path, PathBuf},
 };
@@ -95,7 +95,23 @@ impl<T: Encode + for<'a> Decode<'a>> WALManager<T> {
             });
         }
 
-        let mut frame = Vec::with_capacity(FRAME_HEADER_SIZE + payload.len());
+        // Both ends are checked before anything is written, so an overflow leaves
+        // the file and next_lsn as they were
+        let frame_len = FRAME_HEADER_SIZE
+            .checked_add(payload.len())
+            .ok_or_else(|| WALError::RecordOverflow {
+                lsn: log_sequence_number,
+                size: payload.len(),
+            })?;
+        let next_lsn = log_sequence_number
+            .0
+            .checked_add(frame_len as u64)
+            .ok_or_else(|| WALError::RecordOverflow {
+                lsn: log_sequence_number,
+                size: payload.len(),
+            })?;
+
+        let mut frame = Vec::with_capacity(frame_len);
         frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
         frame.extend_from_slice(&crc32fast::hash(&payload).to_le_bytes());
         frame.extend_from_slice(&payload);
@@ -106,7 +122,7 @@ impl<T: Encode + for<'a> Decode<'a>> WALManager<T> {
             return Err(e.into());
         }
 
-        self.next_lsn = LogSequenceNumber(log_sequence_number.0 + frame.len() as u64);
+        self.next_lsn = LogSequenceNumber(next_lsn);
         Ok(log_sequence_number)
     }
 
@@ -130,7 +146,7 @@ impl<T: Encode + for<'a> Decode<'a>> WALManager<T> {
 
 // Walks the records from the start of the file and returns the position right after
 // the last valid one.
-fn find_valid_end(file: &File) -> io::Result<u64> {
+fn find_valid_end(file: &File) -> crate::Result<u64> {
     let file_len = file.metadata()?.len();
 
     let mut reader = BufReader::new(file);

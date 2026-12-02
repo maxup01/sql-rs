@@ -548,6 +548,26 @@ fn append_failed_write_keeps_lsn() {
     );
 }
 
+#[test]
+fn append_rejects_record_whose_end_overflows_lsn() {
+    // Any frame is longer than 5 bytes, so its end would be past u64::MAX
+    let dir = TestDir::new("append_lsn_overflow");
+    let mut manager = PageWALManager::open(dir.path()).unwrap();
+    manager.next_lsn = LogSequenceNumber(u64::MAX - 5);
+
+    let error = manager.append(WALRecord::Commit(TransactionId(7))).err();
+
+    assert!(matches!(
+        error,
+        Some(WALError::RecordOverflow { lsn, size }) if lsn == LogSequenceNumber(u64::MAX - 5) && size > 0
+    ));
+    assert_eq!(manager.next_lsn, LogSequenceNumber(u64::MAX - 5));
+    assert_eq!(
+        std::fs::read(dir.path().join("wal_0000000000")).unwrap(),
+        []
+    );
+}
+
 // =============================================================================
 // WALManager::flush
 // =============================================================================

@@ -295,5 +295,44 @@ fn reader_shorter_than_file_len_is_an_error() {
 
     let error = read_frame(&mut reader, 0, 13).unwrap_err();
 
-    assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    assert!(matches!(error, WALError::Io(e) if e.kind() == std::io::ErrorKind::UnexpectedEof));
+}
+
+// =============================================================================
+// Overflow
+// =============================================================================
+
+#[test]
+fn header_ending_past_u64_max_is_an_error() {
+    // position + 8 would overflow, e.g. for an LSN taken from a damaged checkpoint
+    let mut reader = Cursor::new(HELLO_FRAME);
+
+    let error = read_frame(&mut reader, u64::MAX - 3, u64::MAX).unwrap_err();
+
+    assert!(matches!(
+        error,
+        WALError::RecordOverflow { lsn, size: 8 } if lsn == LogSequenceNumber(u64::MAX - 3)
+    ));
+}
+
+#[test]
+fn payload_ending_past_u64_max_is_an_error() {
+    // The header fits below u64::MAX, but its 5 byte payload would end past it
+    let mut reader = Cursor::new(HELLO_FRAME);
+
+    let error = read_frame(&mut reader, u64::MAX - 10, u64::MAX).unwrap_err();
+
+    assert!(matches!(
+        error,
+        WALError::RecordOverflow { lsn, size: 5 } if lsn == LogSequenceNumber(u64::MAX - 10)
+    ));
+}
+
+#[test]
+fn frame_ending_exactly_at_u64_max_is_read() {
+    let mut reader = Cursor::new(HELLO_FRAME);
+
+    let result = read_frame(&mut reader, u64::MAX - 13, u64::MAX).unwrap();
+
+    assert_eq!(result, Some((b"hello".to_vec(), u64::MAX)));
 }

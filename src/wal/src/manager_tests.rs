@@ -325,3 +325,84 @@ fn open_does_not_touch_older_wal_files() {
 
     assert_eq!(std::fs::read(dir.0.join("wal_0000000000")).unwrap(), older);
 }
+
+// =============================================================================
+// parse_wal_file_name
+// =============================================================================
+
+#[test]
+fn parses_padded_name() {
+    assert_eq!(parse_wal_file_name("wal_0000000000"), Some(0));
+    assert_eq!(parse_wal_file_name("wal_0000000001"), Some(1));
+    assert_eq!(parse_wal_file_name("wal_0000000042"), Some(42));
+}
+
+#[test]
+fn parses_name_of_exactly_ten_digits() {
+    assert_eq!(parse_wal_file_name("wal_9999999999"), Some(9_999_999_999));
+}
+
+#[test]
+fn parses_name_longer_than_ten_digits() {
+    // Numbers that need more than 10 digits are written without padding
+    assert_eq!(parse_wal_file_name("wal_10000000000"), Some(10_000_000_000));
+    assert_eq!(
+        parse_wal_file_name("wal_18446744073709551615"),
+        Some(u64::MAX)
+    );
+}
+
+#[test]
+fn rejects_name_without_padding() {
+    assert_eq!(parse_wal_file_name("wal_0"), None);
+    assert_eq!(parse_wal_file_name("wal_10"), None);
+    assert_eq!(parse_wal_file_name("wal_000000010"), None);
+}
+
+#[test]
+fn rejects_name_with_too_much_padding() {
+    assert_eq!(parse_wal_file_name("wal_00000000010"), None);
+    assert_eq!(parse_wal_file_name("wal_010000000000"), None);
+}
+
+#[test]
+fn rejects_name_with_sign() {
+    assert_eq!(parse_wal_file_name("wal_+000000010"), None);
+    assert_eq!(parse_wal_file_name("wal_-000000010"), None);
+}
+
+#[test]
+fn rejects_missing_or_wrong_prefix() {
+    assert_eq!(parse_wal_file_name("0000000000"), None);
+    assert_eq!(parse_wal_file_name("WAL_0000000000"), None);
+    assert_eq!(parse_wal_file_name("log_0000000000"), None);
+    assert_eq!(parse_wal_file_name("wal0000000000"), None);
+}
+
+#[test]
+fn rejects_empty_or_non_numeric_number() {
+    assert_eq!(parse_wal_file_name("wal_"), None);
+    assert_eq!(parse_wal_file_name("wal_abc"), None);
+    assert_eq!(parse_wal_file_name("wal_00000000ab"), None);
+    assert_eq!(parse_wal_file_name("wal_0000000000 "), None);
+    assert_eq!(parse_wal_file_name(" wal_0000000000"), None);
+}
+
+#[test]
+fn rejects_extra_suffix() {
+    // e.g. a temporary or backup file next to a WAL file
+    assert_eq!(parse_wal_file_name("wal_0000000000.tmp"), None);
+    assert_eq!(parse_wal_file_name("wal_0000000000.bak"), None);
+}
+
+#[test]
+fn rejects_number_that_overflows() {
+    assert_eq!(parse_wal_file_name("wal_18446744073709551616"), None);
+}
+
+#[test]
+fn rejects_other_database_files() {
+    assert_eq!(parse_wal_file_name("rel_1.0"), None);
+    assert_eq!(parse_wal_file_name("LOCK"), None);
+    assert_eq!(parse_wal_file_name(""), None);
+}

@@ -61,6 +61,16 @@ fn invalid_extent_size_message() {
 }
 
 #[test]
+fn relation_full_message() {
+    let error = StorageError::RelationFull(RelationId(1));
+
+    assert_eq!(
+        error.to_string(),
+        "relation id 1 cannot have more pages, its page count would exceed u64::MAX"
+    );
+}
+
+#[test]
 fn errors_without_source() {
     let errors = [
         StorageError::TableDirectoryNotFound(PathBuf::from("/data")),
@@ -69,6 +79,7 @@ fn errors_without_source() {
             page: PageId(0),
         },
         StorageError::InvalidExtentSize(0),
+        StorageError::RelationFull(RelationId(1)),
     ];
 
     for error in errors {

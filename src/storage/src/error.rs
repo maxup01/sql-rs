@@ -15,6 +15,9 @@ pub enum StorageError {
 
     #[error("extent of {0} pages is invalid, it must be between 1 and pages per segment")]
     InvalidExtentSize(u64),
+
+    #[error("relation id {} cannot have more pages, its page count would exceed u64::MAX", .0.0)]
+    RelationFull(RelationId),
 }
 
 pub type Result<T> = std::result::Result<T, StorageError>;

@@ -3,7 +3,7 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum CacheError {
-    #[error("lru replacer is corrupted, a neighbour of frame {0} is not in the list")]
+    #[error("lru replacer is corrupted, frame {0} is linked as a neighbour but is not in the list")]
     CorruptionOfLruReplacer(FrameId),
 }
 

@@ -1,8 +1,9 @@
 use common::{LogSequenceNumber, PageId, RelationId};
+use storage::disk_manager::PageBuf;
 
 pub struct BufferPool {}
 
-type FrameId = u64;
+pub(crate) type FrameId = u64;
 
 struct Frame {
     data: Box<PageBuf>,

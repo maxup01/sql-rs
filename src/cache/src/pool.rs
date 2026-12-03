@@ -56,6 +56,7 @@ pub trait PageChanged {
 pub struct BufferPool<R: Replacer> {
     // Allocated once when BufferPool instance created
     frames: Vec<Frame>,
+    dirty_frames: u64,
     page_table: HashMap<(RelationId, PageId), FrameId>,
     replacer: R,
     disk: DiskManager,

@@ -2,7 +2,7 @@ use crate::{
     frame::{Frame, FrameId},
     page_replacer::{LruReplacer, Replacer},
 };
-use common::{LogSequenceNumber, PageId, RelationId};
+use common::{LogSequenceNumber, PAGE_SIZE, PageId, RelationId};
 use std::{
     collections::HashMap,
     ops::{Deref, DerefMut},
@@ -56,9 +56,34 @@ pub trait PageChanged {
 pub struct BufferPool<R: Replacer> {
     // Allocated once when BufferPool instance created
     frames: Vec<Frame>,
-    dirty_frames: u64,
+    dirty_frames: usize,
     page_table: HashMap<(RelationId, PageId), FrameId>,
     replacer: R,
     disk: DiskManager,
     wal: PageWALManager,
+}
+
+impl<R: Replacer> BufferPool<R> {
+    // Creates a pool of frame_count frames, all free.
+    // The replacer must track the same number of frames
+    pub fn new(frame_count: usize, replacer: R, disk: DiskManager, wal: PageWALManager) -> Self {
+        let frames = (0..frame_count)
+            .map(|_| Frame {
+                data: Box::new(PageBuf([0; PAGE_SIZE])),
+                page: None,
+                pin_count: 0,
+                dirty: false,
+                page_lsn: LogSequenceNumber(0),
+            })
+            .collect();
+
+        Self {
+            frames,
+            dirty_frames: 0,
+            page_table: HashMap::with_capacity(frame_count),
+            replacer,
+            disk,
+            wal,
+        }
+    }
 }

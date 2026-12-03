@@ -6,6 +6,7 @@ use common::{LogSequenceNumber, PAGE_SIZE, PageId, RelationId};
 use std::{
     collections::HashMap,
     ops::{Deref, DerefMut},
+    sync::atomic::{AtomicU32, Ordering},
 };
 use storage::disk_manager::{DiskManager, PageBuf};
 use wal::PageWALManager;
@@ -71,7 +72,7 @@ impl<R: Replacer> BufferPool<R> {
             .map(|_| Frame {
                 data: Box::new(PageBuf([0; PAGE_SIZE])),
                 page: None,
-                pin_count: 0,
+                pin_count: AtomicU32::new(0),
                 dirty: false,
                 page_lsn: LogSequenceNumber(0),
             })

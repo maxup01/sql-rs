@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 thiserror = { workspace = true }
 common = { path = "../common" }
+libc = { workspace = true }
 
 [dev-dependencies]
 test-utils = { path = "../test-utils" }

@@ -1,18 +1,45 @@
+use crate::StorageError;
+use common::{PAGE_SIZE, PageId, RelationId};
 use std::{
     collections::{HashMap, HashSet, hash_map::Entry},
     fs::{File, OpenOptions},
     io,
-    os::unix::fs::FileExt,
+    ops::{Deref, DerefMut},
+    os::unix::fs::{FileExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
-
-use common::{PAGE_SIZE, PageId, RelationId};
-
-use crate::StorageError;
 
 // 1GB which fits 65,536 pages
 pub const SEGMENT_SIZE: usize = 1_073_741_824;
 pub const PAGES_PER_SEGMENT: usize = SEGMENT_SIZE / PAGE_SIZE;
+
+// Segment files are opened with O_DIRECT, so reads and writes skip the kernel's page
+// cache, since pages are already cached by the buffer pool. O_DIRECT requires the
+// buffer's address, the file offset and the length to be multiples of the device's
+// logical block size. Pages always are at offsets that are multiples of PAGE_SIZE, and
+// 4096 covers the block size of common modern devices
+pub const DIRECT_IO_ALIGNMENT: usize = 4096;
+
+// Page in memory, aligned for O_DIRECT. A plain [u8; PAGE_SIZE] can be at any address
+#[repr(C, align(4096))]
+pub struct PageBuf(pub [u8; PAGE_SIZE]);
+
+impl Deref for PageBuf {
+    type Target = [u8; PAGE_SIZE];
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for PageBuf {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+// Written by zero_pages
+static ZERO_PAGE: PageBuf = PageBuf([0; PAGE_SIZE]);
 
 pub struct DiskManager {
     root: PathBuf,
@@ -50,6 +77,7 @@ impl DiskManager {
             let file = OpenOptions::new()
                 .read(true)
                 .write(true)
+                .custom_flags(libc::O_DIRECT)
                 .open(entry.path())?;
             let metadata = file.metadata()?;
 
@@ -72,7 +100,7 @@ impl DiskManager {
         &self,
         rel_id: RelationId,
         page: PageId,
-        buf: &mut [u8; PAGE_SIZE],
+        buf: &mut PageBuf,
     ) -> crate::Result<()> {
         let segment = page.0 / PAGES_PER_SEGMENT as u64;
         let pages = *self.page_numbers.get(&rel_id).unwrap_or(&0);
@@ -86,7 +114,7 @@ impl DiskManager {
             return Err(StorageError::PageNotFound { rel_id, page });
         };
 
-        file.read_exact_at(buf, offset)?;
+        file.read_exact_at(&mut buf.0, offset)?;
 
         Ok(())
     }
@@ -95,7 +123,7 @@ impl DiskManager {
         &mut self,
         rel_id: RelationId,
         page: PageId,
-        buf: &[u8; PAGE_SIZE],
+        buf: &PageBuf,
     ) -> crate::Result<()> {
         let segment = page.0 / PAGES_PER_SEGMENT as u64;
         let pages = *self.page_numbers.get(&rel_id).unwrap_or(&0);
@@ -106,7 +134,7 @@ impl DiskManager {
         }
 
         let file = self.segment_file(rel_id, segment, false)?;
-        file.write_all_at(buf, offset)?;
+        file.write_all_at(&buf.0, offset)?;
 
         let _ = self.unsynced.insert((rel_id, segment));
 
@@ -216,6 +244,7 @@ impl DiskManager {
                     .read(true)
                     .write(true)
                     .create(create)
+                    .custom_flags(libc::O_DIRECT)
                     .open(self.root.join(segment_name(rel_id, segment)))?;
 
                 Ok(entry.insert(file))
@@ -228,7 +257,7 @@ impl DiskManager {
 // On failure the file is truncated back to offset, so no partial pages are left behind
 fn zero_pages(file: &File, offset: u64, count: u64) -> io::Result<()> {
     for i in 0..count {
-        if let Err(e) = file.write_all_at(&[0; PAGE_SIZE], offset + i * PAGE_SIZE as u64) {
+        if let Err(e) = file.write_all_at(&ZERO_PAGE.0, offset + i * PAGE_SIZE as u64) {
             let _ = file.set_len(offset);
             return Err(e);
         }

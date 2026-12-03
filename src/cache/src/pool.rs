@@ -2,10 +2,56 @@ use crate::{
     frame::{Frame, FrameId},
     page_replacer::{LruReplacer, Replacer},
 };
-use common::{PageId, RelationId};
-use std::collections::HashMap;
-use storage::disk_manager::DiskManager;
+use common::{LogSequenceNumber, PageId, RelationId};
+use std::{
+    collections::HashMap,
+    ops::{Deref, DerefMut},
+};
+use storage::disk_manager::{DiskManager, PageBuf};
 use wal::PageWALManager;
+
+// Gives access to pages cached in memory. A page stays pinned, so it cannot be evicted,
+// for as long as a guard returned for it exists, and is unpinned when the guard is dropped.
+// Methods take &self, so many threads can hold guards of different pages at the same time
+pub trait Pool {
+    type ReadGuard<'a>: Deref<Target = PageBuf>
+    where
+        Self: 'a;
+
+    type WriteGuard<'a>: DerefMut<Target = PageBuf> + PageChanged
+    where
+        Self: 'a;
+
+    // Returns the page pinned for reading
+    fn fetch_page(&self, rel_id: RelationId, page: PageId) -> crate::Result<Self::ReadGuard<'_>>;
+
+    // Returns the page pinned for changing it
+    fn fetch_page_mut(
+        &self,
+        rel_id: RelationId,
+        page: PageId,
+    ) -> crate::Result<Self::WriteGuard<'_>>;
+
+    // Allocates a zeroed page at the end of the relation and returns it pinned for changing it
+    fn new_page(&self, rel_id: RelationId) -> crate::Result<(PageId, Self::WriteGuard<'_>)>;
+
+    // Allocates n contiguous zeroed pages at the end of the relation and returns the first
+    // one. The pages are not pinned, since an extent can be larger than the pool, and are
+    // fetched when they are used. Either all n pages are allocated or none
+    fn new_pages(&self, rel_id: RelationId, n: u64) -> crate::Result<PageId>;
+
+    // Writes the page to disk if it is dirty, after flushing the WAL up to its page LSN
+    fn flush_page(&self, rel_id: RelationId, page: PageId) -> crate::Result<()>;
+
+    // Writes every dirty page to disk and syncs the data files, as a checkpoint needs
+    fn flush_all(&self) -> crate::Result<()>;
+}
+
+// Implemented by write guards. A changed page must record the LSN of the WAL record that
+// describes the change, so it is not written to disk before that record
+pub trait PageChanged {
+    fn mark_dirty(&mut self, lsn: LogSequenceNumber);
+}
 
 pub struct BufferPool<R: Replacer> {
     // Allocated once when BufferPool instance created

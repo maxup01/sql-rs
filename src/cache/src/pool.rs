@@ -88,3 +88,20 @@ impl<R: Replacer> BufferPool<R> {
         }
     }
 }
+
+pub struct ReadGuard<'a> {
+    frame: &'a Frame,
+}
+
+impl Deref for ReadGuard<'_> {
+    type Target = PageBuf;
+    fn deref(&self) -> &PageBuf {
+        &self.frame.data
+    }
+}
+
+impl Drop for ReadGuard<'_> {
+    fn drop(&mut self) {
+        self.frame.pin_count.fetch_sub(1, Ordering::Release);
+    }
+}

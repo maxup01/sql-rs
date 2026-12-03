@@ -19,7 +19,7 @@ pub trait Pool {
     where
         Self: 'a;
 
-    type WriteGuard<'a>: DerefMut<Target = PageBuf> + PageChanged
+    type WriteGuard<'a>: DerefMut<Target = PageBuf>
     where
         Self: 'a;
 
@@ -46,12 +46,6 @@ pub trait Pool {
 
     // Writes every dirty page to disk and syncs the data files, as a checkpoint needs
     fn flush_all(&self) -> crate::Result<()>;
-}
-
-// Implemented by write guards. A changed page must record the LSN of the WAL record that
-// describes the change, so it is not written to disk before that record
-pub trait PageChanged {
-    fn mark_dirty(&mut self, lsn: LogSequenceNumber);
 }
 
 pub struct BufferPool<R: Replacer> {
@@ -101,6 +95,39 @@ impl Deref for ReadGuard<'_> {
 }
 
 impl Drop for ReadGuard<'_> {
+    fn drop(&mut self) {
+        self.frame.pin_count.fetch_sub(1, Ordering::Release);
+    }
+}
+
+pub struct WriteGuard<'a> {
+    frame: &'a mut Frame,
+}
+
+impl Deref for WriteGuard<'_> {
+    type Target = PageBuf;
+    fn deref(&self) -> &PageBuf {
+        &self.frame.data
+    }
+}
+
+impl DerefMut for WriteGuard<'_> {
+    fn deref_mut(&mut self) -> &mut PageBuf {
+        &mut self.frame.data
+    }
+}
+
+impl WriteGuard<'_> {
+    // Only the pool marks pages dirty, with the LSN returned by its own WAL, so callers
+    // cannot set a page_lsn that does not match the log. Keeps the greatest LSN, so
+    // marking with an older record never lowers it
+    pub(crate) fn mark_dirty(&mut self, lsn: LogSequenceNumber) {
+        self.frame.dirty = true;
+        self.frame.page_lsn = self.frame.page_lsn.max(lsn);
+    }
+}
+
+impl Drop for WriteGuard<'_> {
     fn drop(&mut self) {
         self.frame.pin_count.fetch_sub(1, Ordering::Release);
     }

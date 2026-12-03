@@ -11,3 +11,15 @@ pub(crate) struct LruReplacer {
     head: Option<FrameId>, // most recently used
     tail: Option<FrameId>, // least recently used, the eviction candidate
 }
+
+impl LruReplacer {
+    // Tracks frames 0..frame_count, all of them start outside the list,
+    // so there is no victim until a frame is accessed
+    pub(crate) fn new(frame_count: usize) -> Self {
+        Self {
+            links: vec![None; frame_count],
+            head: None,
+            tail: None,
+        }
+    }
+}

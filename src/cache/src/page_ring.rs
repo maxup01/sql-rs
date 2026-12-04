@@ -68,6 +68,11 @@ impl ScanRing {
 
         Some(slot)
     }
+
+    // Returns the slot when its scan ends, so another scan can acquire it
+    pub fn release(&mut self, slot: SlotId) {
+        self.free_slots.push(slot);
+    }
 }
 
 // Frames of one scan, reused in order, oldest first

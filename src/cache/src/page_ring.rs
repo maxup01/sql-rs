@@ -32,7 +32,7 @@ impl ScanRing {
                     .checked_mul(FRAMES_PER_SLOT)
                     .and_then(|offset| FrameId::try_from(offset).ok())
                     .and_then(|offset| first_frame.checked_add(offset))
-                    .ok_or_else(CacheError::ScanRingOverflow {
+                    .ok_or(CacheError::ScanRingOverflow {
                         first_frame,
                         slot_count,
                     })?;
@@ -43,7 +43,7 @@ impl ScanRing {
                     *frame = FrameId::try_from(i)
                         .ok()
                         .and_then(|i| first.checked_add(i))
-                        .ok_or_else(CacheError::ScanRingOverflow {
+                        .ok_or(CacheError::ScanRingOverflow {
                             first_frame,
                             slot_count,
                         })?;
@@ -58,6 +58,15 @@ impl ScanRing {
             // Reversed, so slots are handed out from the first one
             free_slots: (0..slot_count).rev().collect(),
         })
+    }
+
+    // Gives a free slot to a scan, starting from its first frame. None when every slot
+    // is owned by a running scan
+    pub fn acquire(&mut self) -> Option<SlotId> {
+        let slot = self.free_slots.pop()?;
+        self.slots[slot].reset();
+
+        Some(slot)
     }
 }
 

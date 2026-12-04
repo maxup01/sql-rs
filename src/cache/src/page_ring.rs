@@ -31,4 +31,11 @@ impl ScanSlot {
     pub fn reset(&mut self) {
         self.next = 0;
     }
+
+    pub fn next_frame(&mut self) -> FrameId {
+        let frame = self.frames[self.next];
+        self.next = (self.next + 1) % FRAMES_PER_SLOT;
+
+        frame
+    }
 }

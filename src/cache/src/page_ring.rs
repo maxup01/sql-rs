@@ -73,6 +73,20 @@ impl ScanRing {
     pub fn release(&mut self, slot: SlotId) {
         self.free_slots.push(slot);
     }
+
+    // The frame the scan owning slot reads its next page into
+    pub fn next_frame(&mut self, slot: SlotId) -> FrameId {
+        self.slots[slot].next_frame()
+    }
+
+    pub fn contains(&self, frame: FrameId) -> bool {
+        match (self.slots.first(), self.slots.last()) {
+            (Some(first), Some(last)) => {
+                first.frames[0] <= frame && frame <= last.frames[FRAMES_PER_SLOT - 1]
+            }
+            _ => false,
+        }
+    }
 }
 
 // Frames of one scan, reused in order, oldest first

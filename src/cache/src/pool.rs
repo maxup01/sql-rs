@@ -1,6 +1,8 @@
 use crate::{
+    CacheError,
     frame::{Frame, FrameId},
     page_replacer::{LruReplacer, Replacer},
+    page_ring::{FRAMES_PER_SLOT, ScanRing},
 };
 use common::{LogSequenceNumber, PAGE_SIZE, PageId, RelationId};
 use std::{
@@ -54,15 +56,40 @@ pub struct BufferPool<R: Replacer> {
     dirty_frames: usize,
     page_table: HashMap<(RelationId, PageId), FrameId>,
     replacer: R,
+    // Reserved for sequential scans
+    scan_ring: ScanRing,
     disk: DiskManager,
     wal: PageWALManager,
 }
 
 impl<R: Replacer> BufferPool<R> {
-    // Creates a pool of frame_count frames, all free.
-    // The replacer must track the same number of frames
-    pub fn new(frame_count: usize, replacer: R, disk: DiskManager, wal: PageWALManager) -> Self {
-        let frames = (0..frame_count)
+    // Creates a pool of frame_count frames for normal access, followed by
+    // scan_slots * FRAMES_PER_SLOT frames for the scan ring, all free.
+    // The replacer must track frame_count frames, so it never sees the scan ring's ones
+    pub fn new(
+        frame_count: usize,
+        scan_slots: usize,
+        replacer: R,
+        disk: DiskManager,
+        wal: PageWALManager,
+    ) -> crate::Result<Self> {
+        let first_scan_frame =
+            FrameId::try_from(frame_count).map_err(|_| CacheError::ScanRingOverflow {
+                first_frame: frame_count as FrameId,
+                slot_count: scan_slots,
+            })?;
+
+        let scan_ring = ScanRing::new(first_scan_frame, scan_slots)?;
+
+        let total_frames = scan_slots
+            .checked_mul(FRAMES_PER_SLOT)
+            .and_then(|scan_frames| frame_count.checked_add(scan_frames))
+            .ok_or(CacheError::ScanRingOverflow {
+                first_frame: frame_count as FrameId,
+                slot_count: scan_slots,
+            })?;
+
+        let frames = (0..total_frames)
             .map(|_| Frame {
                 data: Box::new(PageBuf([0; PAGE_SIZE])),
                 page: None,
@@ -72,14 +99,15 @@ impl<R: Replacer> BufferPool<R> {
             })
             .collect();
 
-        Self {
+        Ok(Self {
             frames,
             dirty_frames: 0,
-            page_table: HashMap::with_capacity(frame_count),
+            page_table: HashMap::with_capacity(total_frames),
             replacer,
+            scan_ring,
             disk,
             wal,
-        }
+        })
     }
 }
 

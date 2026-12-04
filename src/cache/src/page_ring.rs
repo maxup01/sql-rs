@@ -1,4 +1,4 @@
-use crate::frame::FrameId;
+use crate::{CacheError, frame::FrameId};
 
 // Number of frames in one slot, which one scan cycles through
 pub(crate) const FRAMES_PER_SLOT: usize = 4;
@@ -13,6 +13,52 @@ pub(crate) struct ScanRing {
     slots: Vec<ScanSlot>,
     // Slots not owned by any scan
     free_slots: Vec<SlotId>,
+}
+
+impl ScanRing {
+    pub fn new(first_frame: FrameId, slot_count: usize) -> crate::Result<Self> {
+        slot_count
+            .checked_mul(FRAMES_PER_SLOT)
+            .and_then(|frame_count| FrameId::try_from(frame_count).ok())
+            .and_then(|frame_count| first_frame.checked_add(frame_count))
+            .ok_or(CacheError::ScanRingOverflow {
+                first_frame,
+                slot_count,
+            })?;
+
+        let slots = (0..slot_count)
+            .map(|slot| {
+                let first = slot
+                    .checked_mul(FRAMES_PER_SLOT)
+                    .and_then(|offset| FrameId::try_from(offset).ok())
+                    .and_then(|offset| first_frame.checked_add(offset))
+                    .ok_or_else(CacheError::ScanRingOverflow {
+                        first_frame,
+                        slot_count,
+                    })?;
+
+                let mut frames = [0; FRAMES_PER_SLOT];
+
+                for (i, frame) in frames.iter_mut().enumerate() {
+                    *frame = FrameId::try_from(i)
+                        .ok()
+                        .and_then(|i| first.checked_add(i))
+                        .ok_or_else(CacheError::ScanRingOverflow {
+                            first_frame,
+                            slot_count,
+                        })?;
+                }
+
+                Ok(ScanSlot::new(frames))
+            })
+            .collect::<crate::Result<_>>()?;
+
+        Ok(Self {
+            slots,
+            // Reversed, so slots are handed out from the first one
+            free_slots: (0..slot_count).rev().collect(),
+        })
+    }
 }
 
 // Frames of one scan, reused in order, oldest first

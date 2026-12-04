@@ -21,3 +21,9 @@ pub(crate) struct ScanSlot {
     // Frame reused for the next page the scan reads
     next: usize,
 }
+
+impl ScanSlot {
+    pub fn new(frames: [FrameId; FRAMES_PER_SLOT]) -> Self {
+        Self { frames, next: 0 }
+    }
+}

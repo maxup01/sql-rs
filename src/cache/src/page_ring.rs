@@ -26,4 +26,9 @@ impl ScanSlot {
     pub fn new(frames: [FrameId; FRAMES_PER_SLOT]) -> Self {
         Self { frames, next: 0 }
     }
+
+    // Starts again from the first frame, used when the slot is acquired by a new scan
+    pub fn reset(&mut self) {
+        self.next = 0;
+    }
 }

@@ -23,6 +23,9 @@ pub enum CacheError {
     )]
     CannotAllocateExtent { rel_id: RelationId, n: u64 },
 
+    #[error("every frame of the pool is pinned, there is no frame to evict")]
+    NoFreeFrame,
+
     #[error("wal error: {0}")]
     Wal(#[from] WALError),
 

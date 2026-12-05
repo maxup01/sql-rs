@@ -9,6 +9,9 @@ pub enum CacheError {
     #[error("lru replacer is corrupted, frame {0} is linked as a neighbour but is not in the list")]
     CorruptionOfLruReplacer(FrameId),
 
+    #[error("frame {0} cannot be tracked, its id does not fit in memory indexes")]
+    FrameIdOverflow(FrameId),
+
     #[error(
         "scan ring of {slot_count} slots starting at frame {first_frame} does not fit in frame ids"
     )]

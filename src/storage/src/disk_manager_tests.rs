@@ -743,6 +743,31 @@ fn allocate_page_rejects_full_relation() {
 }
 
 // =============================================================================
+// DiskManager::valid_allocation_page_size
+// =============================================================================
+
+#[test]
+fn valid_allocation_page_size_rejects_zero_pages() {
+    assert!(!DiskManager::valid_allocation_page_size(0));
+}
+
+#[test]
+fn valid_allocation_page_size_accepts_one_page_up_to_a_segment() {
+    assert!(DiskManager::valid_allocation_page_size(1));
+    assert!(DiskManager::valid_allocation_page_size(
+        PAGES_PER_SEGMENT as u64
+    ));
+}
+
+#[test]
+fn valid_allocation_page_size_rejects_more_than_a_segment() {
+    assert!(!DiskManager::valid_allocation_page_size(
+        PAGES_PER_SEGMENT as u64 + 1
+    ));
+    assert!(!DiskManager::valid_allocation_page_size(u64::MAX));
+}
+
+// =============================================================================
 // DiskManager::allocate_extent
 // =============================================================================
 

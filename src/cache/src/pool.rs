@@ -11,7 +11,10 @@ use std::{
     sync::atomic::{AtomicU32, Ordering},
 };
 use storage::disk_manager::{DiskManager, PageBuf};
-use wal::PageWALManager;
+use wal::{PageChange, PageWALManager, TransactionId, WALRecord};
+
+// Transaction of records the pool writes on its own, not on behalf of any user transaction
+const SYSTEM_TRANSACTION: TransactionId = TransactionId(0);
 
 // Gives access to pages cached in memory. A page stays pinned, so it cannot be evicted,
 // for as long as a guard returned for it exists, and is unpinned when the guard is dropped.
@@ -112,6 +115,46 @@ impl<R: Replacer> BufferPool<R> {
             disk,
             wal,
         })
+    }
+
+    // Logs the whole page as a FullPage record, flushes the WAL up to it and only then
+    // writes the page to disk, so the log always reaches disk before the page does.
+    // Does nothing when the page is not in the pool or is not dirty.
+    // Used by the Pool::flush_page implementation
+    fn inner_flush_page(&mut self, rel_id: RelationId, page: PageId) -> crate::Result<()> {
+        let Some(&frame_id) = self.page_table.get(&(rel_id, page)) else {
+            return Ok(());
+        };
+
+        let frame = &mut self.frames[frame_id as usize];
+
+        if !frame.dirty {
+            return Ok(());
+        }
+
+        let lsn = self.wal.append(WALRecord::Data {
+            transaction_id: SYSTEM_TRANSACTION,
+            change: PageChange::FullPage {
+                rel_id,
+                page,
+                image: frame.data.to_vec(),
+            },
+        })?;
+
+        self.wal.flush(lsn)?;
+        self.disk.write_page(rel_id, page, &frame.data)?;
+
+        frame.dirty = false;
+        frame.page_lsn = lsn;
+
+        assert!(
+            self.dirty_frames > 0,
+            "frame {frame_id} is dirty but dirty_frames is 0"
+        );
+
+        self.dirty_frames -= 1;
+
+        Ok(())
     }
 }
 

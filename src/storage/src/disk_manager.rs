@@ -163,10 +163,16 @@ impl DiskManager {
         Ok(PageId(page))
     }
 
+    // Whether an extent of n pages has a valid size, it must be at least one page and
+    // fit in a segment. Lets a caller check n before logging the allocation
+    pub fn valid_allocation_page_size(n: u64) -> bool {
+        n > 0 && n <= PAGES_PER_SEGMENT as u64
+    }
+
     // Allocates n contiguous pages and returns the first one. Either all n pages
     // are allocated or none
     pub fn allocate_extent(&mut self, rel_id: RelationId, n: u64) -> crate::Result<PageId> {
-        if n == 0 || n > PAGES_PER_SEGMENT as u64 {
+        if !Self::valid_allocation_page_size(n) {
             return Err(StorageError::InvalidExtentSize(n));
         }
 

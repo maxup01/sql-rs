@@ -203,7 +203,13 @@ impl<R: Replacer> BufferPool<R> {
         };
 
         if let Some((rel_id, page)) = self.frames[frame_id as usize].page {
-            self.inner_flush_page(rel_id, page)?;
+            // The victim still holds its page, so like a pinned victim it is recorded
+            // again, otherwise the replacer would never hand it out anymore
+            if let Err(e) = self.inner_flush_page(rel_id, page) {
+                self.replacer.record_access(frame_id)?;
+                return Err(e);
+            }
+
             self.page_table.remove(&(rel_id, page));
             self.frames[frame_id as usize].page = None;
         }

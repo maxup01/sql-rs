@@ -76,14 +76,15 @@ pub struct BufferPool<R: Replacer> {
 impl<R: Replacer> BufferPool<R> {
     // Creates a pool of frame_count frames for normal access, followed by
     // scan_slots * FRAMES_PER_SLOT frames for the scan ring, all free.
-    // The replacer must track frame_count frames, so it never sees the scan ring's ones.
+    // The frames for normal access are handed to the replacer as victims, the scan ring's
+    // ones never are.
     // max_frames and max_scan_slots are the most the two parts can grow to
     pub fn new(
         frame_count: usize,
         max_frames: usize,
         scan_slots: usize,
         max_scan_slots: usize,
-        replacer: R,
+        mut replacer: R,
         disk: DiskManager,
         wal: PageWALManager,
     ) -> crate::Result<Self> {
@@ -136,6 +137,11 @@ impl<R: Replacer> BufferPool<R> {
             })
             .collect();
 
+        // first_scan_frame is frame_count as a FrameId, so every id below it fits too
+        for frame_id in 0..first_scan_frame {
+            replacer.add_frame(frame_id)?;
+        }
+
         Ok(Self {
             frames,
             dirty_frames: 0,
@@ -181,6 +187,54 @@ impl<R: Replacer> BufferPool<R> {
         self.frame_count = frame_count;
 
         Ok(frame_id)
+    }
+
+    // Returns a frame for normal access that holds no page, so the caller fills it and
+    // records the access. Takes the replacer's victim, emptying it first, and when every
+    // frame is pinned adds a new one, up to max_frames. A victim is out of the replacer,
+    // a new frame stays at its tail until record_access moves it to head
+    fn take_frame(&mut self) -> crate::Result<FrameId> {
+        let Some(frame_id) = self.unpinned_victim()? else {
+            // A new frame holds no page, so there is nothing to evict
+            return self.add_frame().map_err(|e| match e {
+                CacheError::FramesExceedMax { .. } => CacheError::NoFreeFrame,
+                e => e,
+            });
+        };
+
+        if let Some((rel_id, page)) = self.frames[frame_id as usize].page {
+            self.inner_flush_page(rel_id, page)?;
+            self.page_table.remove(&(rel_id, page));
+            self.frames[frame_id as usize].page = None;
+        }
+
+        Ok(frame_id)
+    }
+
+    // The replacer's victim that is not pinned, None when every frame is. The LRU does
+    // not know about pins, so pinned victims are recorded again, which keeps them in it
+    fn unpinned_victim(&mut self) -> crate::Result<Option<FrameId>> {
+        let mut pinned = Vec::new();
+
+        let victim = loop {
+            match self.replacer.victim()? {
+                Some(frame_id)
+                    if self.frames[frame_id as usize]
+                        .pin_count
+                        .load(Ordering::Acquire)
+                        > 0 =>
+                {
+                    pinned.push(frame_id)
+                }
+                victim => break victim,
+            }
+        };
+
+        for frame_id in pinned {
+            self.replacer.record_access(frame_id)?;
+        }
+
+        Ok(victim)
     }
 
     // Logs the whole page as a FullPage record, flushes the WAL up to it and only then

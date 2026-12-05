@@ -156,6 +156,40 @@ impl<R: Replacer> BufferPool<R> {
 
         Ok(())
     }
+
+    // Logs n new pages as an AllocateExtent record and flushes the WAL, and only then
+    // allocates them zeroed on disk, so the log always covers what is on disk. n and the
+    // relation's size are checked first, so an allocation that cannot happen is never
+    // logged. The pages are not read into the pool.
+    // Used by the Pool::new_pages implementation
+    fn inner_new_pages(&mut self, rel_id: RelationId, n: u64) -> crate::Result<PageId> {
+        if !self.disk.can_allocate_extent(rel_id, n) {
+            return Err(CacheError::CannotAllocateExtent { rel_id, n });
+        }
+
+        let first_page = self.disk.number_of_pages(rel_id);
+        let first_page = PageId(first_page);
+
+        let lsn = self.wal.append(WALRecord::Data {
+            transaction_id: SYSTEM_TRANSACTION,
+            change: PageChange::AllocateExtent {
+                rel_id,
+                first_page,
+                n,
+            },
+        })?;
+
+        self.wal.flush(lsn)?;
+
+        let allocated = self.disk.allocate_extent(rel_id, n)?;
+
+        assert_eq!(
+            allocated, first_page,
+            "extent was logged at a different page than it was allocated at"
+        );
+
+        Ok(first_page)
+    }
 }
 
 pub struct ReadGuard<'a> {

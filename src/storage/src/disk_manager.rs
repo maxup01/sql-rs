@@ -163,26 +163,32 @@ impl DiskManager {
         Ok(PageId(page))
     }
 
-    // Whether an extent of n pages has a valid size, it must be at least one page and
-    // fit in a segment. Lets a caller check n before logging the allocation
-    pub fn valid_allocation_page_size(n: u64) -> bool {
-        n > 0 && n <= PAGES_PER_SEGMENT as u64
+    // Whether an extent of n pages can be allocated for the relation: n must be at least
+    // one page and fit in a segment, and the relation's page count must not overflow.
+    // Lets a caller check the allocation before logging it
+    pub fn can_allocate_extent(&self, rel_id: RelationId, n: u64) -> bool {
+        self.check_extent(rel_id, n).is_ok()
+    }
+
+    // Returns the relation's page count after an extent of n pages, or why it cannot be
+    // allocated. Shared by can_allocate_extent and allocate_extent
+    fn check_extent(&self, rel_id: RelationId, n: u64) -> crate::Result<u64> {
+        if n == 0 || n > PAGES_PER_SEGMENT as u64 {
+            return Err(StorageError::InvalidExtentSize(n));
+        }
+
+        // Every page of the extent is below first_page + n, so checking the sum once
+        // also keeps first_page + allocated in allocate_extent's loop from overflowing
+        self.number_of_pages(rel_id)
+            .checked_add(n)
+            .ok_or(StorageError::RelationFull(rel_id))
     }
 
     // Allocates n contiguous pages and returns the first one. Either all n pages
     // are allocated or none
     pub fn allocate_extent(&mut self, rel_id: RelationId, n: u64) -> crate::Result<PageId> {
-        if !Self::valid_allocation_page_size(n) {
-            return Err(StorageError::InvalidExtentSize(n));
-        }
-
-        let first_page = *self.page_numbers.get(&rel_id).unwrap_or(&0);
-
-        // Every page of the extent is below first_page + n, so checking the sum once
-        // also keeps first_page + allocated in the loop from overflowing
-        let Some(pages) = first_page.checked_add(n) else {
-            return Err(StorageError::RelationFull(rel_id));
-        };
+        let pages = self.check_extent(rel_id, n)?;
+        let first_page = self.number_of_pages(rel_id);
 
         let mut written_parts: Vec<(u64, u64)> = Vec::new();
         let mut allocated = 0;

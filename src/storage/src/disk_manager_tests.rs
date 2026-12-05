@@ -743,28 +743,56 @@ fn allocate_page_rejects_full_relation() {
 }
 
 // =============================================================================
-// DiskManager::valid_allocation_page_size
+// DiskManager::can_allocate_extent
 // =============================================================================
 
 #[test]
-fn valid_allocation_page_size_rejects_zero_pages() {
-    assert!(!DiskManager::valid_allocation_page_size(0));
+fn can_allocate_extent_rejects_zero_pages() {
+    let dir = TestDir::new("can_allocate_extent_zero");
+    let manager = DiskManager::open(dir.path()).unwrap();
+
+    assert!(!manager.can_allocate_extent(RelationId(1), 0));
 }
 
 #[test]
-fn valid_allocation_page_size_accepts_one_page_up_to_a_segment() {
-    assert!(DiskManager::valid_allocation_page_size(1));
-    assert!(DiskManager::valid_allocation_page_size(
-        PAGES_PER_SEGMENT as u64
-    ));
+fn can_allocate_extent_accepts_one_page_up_to_a_segment() {
+    let dir = TestDir::new("can_allocate_extent_valid");
+    let manager = DiskManager::open(dir.path()).unwrap();
+
+    assert!(manager.can_allocate_extent(RelationId(1), 1));
+    assert!(manager.can_allocate_extent(RelationId(1), PAGES_PER_SEGMENT as u64));
 }
 
 #[test]
-fn valid_allocation_page_size_rejects_more_than_a_segment() {
-    assert!(!DiskManager::valid_allocation_page_size(
-        PAGES_PER_SEGMENT as u64 + 1
-    ));
-    assert!(!DiskManager::valid_allocation_page_size(u64::MAX));
+fn can_allocate_extent_rejects_more_than_a_segment() {
+    let dir = TestDir::new("can_allocate_extent_too_large");
+    let manager = DiskManager::open(dir.path()).unwrap();
+
+    assert!(!manager.can_allocate_extent(RelationId(1), PAGES_PER_SEGMENT as u64 + 1));
+    assert!(!manager.can_allocate_extent(RelationId(1), u64::MAX));
+}
+
+#[test]
+fn can_allocate_extent_rejects_extent_overflowing_page_count() {
+    let dir = TestDir::new("can_allocate_extent_overflow");
+    let mut manager = DiskManager::open(dir.path()).unwrap();
+    manager.page_numbers.insert(RelationId(1), u64::MAX - 1);
+
+    // u64::MAX - 1 + 1 is still a valid page count, + 2 overflows
+    assert!(manager.can_allocate_extent(RelationId(1), 1));
+    assert!(!manager.can_allocate_extent(RelationId(1), 2));
+}
+
+#[test]
+fn can_allocate_extent_does_not_allocate() {
+    let dir = TestDir::new("can_allocate_extent_no_allocation");
+    let manager = DiskManager::open(dir.path()).unwrap();
+
+    assert!(manager.can_allocate_extent(RelationId(1), 4));
+
+    assert_eq!(manager.number_of_pages(RelationId(1)), 0);
+    assert!(manager.files.is_empty());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
 // =============================================================================

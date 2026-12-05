@@ -4,7 +4,7 @@ use crate::{
     page_replacer::{LruReplacer, Replacer},
     page_ring::{FRAMES_PER_SLOT, ScanRing},
 };
-use common::{LogSequenceNumber, PAGE_SIZE, PageId, RelationId};
+use common::{AccessMode, LogSequenceNumber, PAGE_SIZE, PageId, RelationId};
 use std::{
     collections::HashMap,
     ops::{Deref, DerefMut},
@@ -25,14 +25,18 @@ pub trait Pool {
     where
         Self: 'a;
 
-    // Returns the page pinned for reading
-    fn fetch_page(&self, rel_id: RelationId, page: PageId) -> crate::Result<Self::ReadGuard<'_>>;
+    fn fetch_page(
+        &self,
+        rel_id: RelationId,
+        page: PageId,
+        mode: AccessMode,
+    ) -> crate::Result<Self::ReadGuard<'_>>;
 
-    // Returns the page pinned for changing it
     fn fetch_page_mut(
         &self,
         rel_id: RelationId,
         page: PageId,
+        mode: AccessMode,
     ) -> crate::Result<Self::WriteGuard<'_>>;
 
     // Allocates a zeroed page at the end of the relation and returns it pinned for changing it

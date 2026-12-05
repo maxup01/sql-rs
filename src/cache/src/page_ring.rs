@@ -70,6 +70,45 @@ impl ScanRing {
         })
     }
 
+    // Adds a free slot made of the FRAMES_PER_SLOT frames starting at first_frame, which
+    // the pool has just created, and returns its id. Fails when the ring already has
+    // max_slots slots or the slot's frame ids would overflow
+    pub fn add_slot(&mut self, first_frame: FrameId) -> crate::Result<SlotId> {
+        let slot_count = self
+            .slots
+            .len()
+            .checked_add(1)
+            .ok_or(CacheError::ScanRingOverflow {
+                first_frame,
+                slot_count: self.slots.len(),
+            })?;
+
+        if slot_count > self.max_slots {
+            return Err(CacheError::ScanSlotsExceedMax {
+                slot_count,
+                max_slots: self.max_slots,
+            });
+        }
+
+        let mut frames = [0; FRAMES_PER_SLOT];
+
+        for (i, frame) in frames.iter_mut().enumerate() {
+            *frame = FrameId::try_from(i)
+                .ok()
+                .and_then(|i| first_frame.checked_add(i))
+                .ok_or(CacheError::ScanRingOverflow {
+                    first_frame,
+                    slot_count,
+                })?;
+        }
+
+        let slot = self.slots.len();
+        self.slots.push(ScanSlot::new(frames));
+        self.free_slots.push(slot);
+
+        Ok(slot)
+    }
+
     // Gives a free slot to a scan, starting from its first frame. None when every slot
     // is owned by a running scan
     pub fn acquire(&mut self) -> Option<SlotId> {

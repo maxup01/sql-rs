@@ -3,6 +3,7 @@ use crate::{CacheError, frame::FrameId};
 pub(crate) trait Replacer {
     fn record_access(&mut self, frame: FrameId) -> crate::Result<()>;
     fn victim(&mut self) -> crate::Result<Option<FrameId>>;
+    fn add_frame(&mut self, frame: FrameId) -> crate::Result<()>;
 }
 
 pub(crate) struct LruReplacer {
@@ -65,6 +66,20 @@ impl LruReplacer {
 
         Ok(())
     }
+
+    // Puts frame at tail as the least recently used, it must not be in the list
+    fn push_back(&mut self, frame: FrameId) -> crate::Result<()> {
+        self.links[frame as usize] = Some((self.tail, None));
+
+        match self.tail {
+            Some(tail) => self.links_of(tail)?.1 = Some(frame),
+            None => self.head = Some(frame),
+        }
+
+        self.tail = Some(frame);
+
+        Ok(())
+    }
 }
 
 impl Replacer for LruReplacer {
@@ -83,5 +98,19 @@ impl Replacer for LruReplacer {
         self.unlink(frame)?;
 
         Ok(Some(frame))
+    }
+
+    fn add_frame(&mut self, frame: FrameId) -> crate::Result<()> {
+        let frame_count = usize::try_from(frame)
+            .ok()
+            .and_then(|frame| frame.checked_add(1))
+            .ok_or(CacheError::FrameIdOverflow(frame))?;
+
+        if frame_count > self.links.len() {
+            self.links.resize(frame_count, None);
+        }
+
+        self.unlink(frame)?;
+        self.push_back(frame)
     }
 }

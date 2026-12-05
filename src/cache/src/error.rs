@@ -17,10 +17,18 @@ pub enum CacheError {
         slot_count: usize,
     },
 
-    #[error("pool of {frame_count} frames exceeds its maximum of {max_pages} pages")]
+    #[error("pool of {frame_count} frames exceeds its maximum of {max_frames} frames")]
     FramesExceedMax {
         frame_count: usize,
-        max_pages: usize,
+        max_frames: usize,
+    },
+
+    #[error(
+        "scan ring of {scan_slots} slots has more frames than the {frame_count} frames for normal access"
+    )]
+    ScanRingExceedsHalf {
+        scan_slots: usize,
+        frame_count: usize,
     },
 
     #[error("scan ring of {slot_count} slots exceeds its maximum of {max_slots} slots")]

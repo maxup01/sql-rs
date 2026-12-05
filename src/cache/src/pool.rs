@@ -61,6 +61,8 @@ pub struct BufferPool<R: Replacer> {
     // Allocated once when BufferPool instance created
     frames: Vec<Frame>,
     dirty_frames: usize,
+    // Most frames for normal access, managed by the replacer, the pool can grow to
+    max_frames: usize,
     page_table: HashMap<(RelationId, PageId), FrameId>,
     replacer: R,
     // Reserved for sequential scans
@@ -72,21 +74,47 @@ pub struct BufferPool<R: Replacer> {
 impl<R: Replacer> BufferPool<R> {
     // Creates a pool of frame_count frames for normal access, followed by
     // scan_slots * FRAMES_PER_SLOT frames for the scan ring, all free.
-    // The replacer must track frame_count frames, so it never sees the scan ring's ones
+    // The replacer must track frame_count frames, so it never sees the scan ring's ones.
+    // max_frames and max_scan_slots are the most the two parts can grow to
     pub fn new(
         frame_count: usize,
+        max_frames: usize,
         scan_slots: usize,
+        max_scan_slots: usize,
         replacer: R,
         disk: DiskManager,
         wal: PageWALManager,
     ) -> crate::Result<Self> {
+        if frame_count > max_frames {
+            return Err(CacheError::FramesExceedMax {
+                frame_count,
+                max_frames,
+            });
+        }
+
+        // Scan frames are used once and thrown away, so the scan ring may hold at most as
+        // many frames as normal access, both at the start and at the maximum.
+        if max_scan_slots > max_frames / FRAMES_PER_SLOT {
+            return Err(CacheError::ScanRingExceedsHalf {
+                scan_slots: max_scan_slots,
+                frame_count: max_frames,
+            });
+        }
+
+        if scan_slots > frame_count / FRAMES_PER_SLOT {
+            return Err(CacheError::ScanRingExceedsHalf {
+                scan_slots,
+                frame_count,
+            });
+        }
+
         let first_scan_frame =
             FrameId::try_from(frame_count).map_err(|_| CacheError::ScanRingOverflow {
                 first_frame: frame_count as FrameId,
                 slot_count: scan_slots,
             })?;
 
-        let scan_ring = ScanRing::new(first_scan_frame, scan_slots)?;
+        let scan_ring = ScanRing::new(first_scan_frame, scan_slots, max_scan_slots)?;
 
         let total_frames = scan_slots
             .checked_mul(FRAMES_PER_SLOT)
@@ -109,6 +137,7 @@ impl<R: Replacer> BufferPool<R> {
         Ok(Self {
             frames,
             dirty_frames: 0,
+            max_frames,
             page_table: HashMap::with_capacity(total_frames),
             replacer,
             scan_ring,

@@ -13,10 +13,19 @@ pub(crate) struct ScanRing {
     slots: Vec<ScanSlot>,
     // Slots not owned by any scan
     free_slots: Vec<SlotId>,
+    // Most slots the ring can grow to
+    max_slots: usize,
 }
 
 impl ScanRing {
-    pub fn new(first_frame: FrameId, slot_count: usize) -> crate::Result<Self> {
+    pub fn new(first_frame: FrameId, slot_count: usize, max_slots: usize) -> crate::Result<Self> {
+        if slot_count > max_slots {
+            return Err(CacheError::ScanSlotsExceedMax {
+                slot_count,
+                max_slots,
+            });
+        }
+
         slot_count
             .checked_mul(FRAMES_PER_SLOT)
             .and_then(|frame_count| FrameId::try_from(frame_count).ok())
@@ -57,6 +66,7 @@ impl ScanRing {
             slots,
             // Reversed, so slots are handed out from the first one
             free_slots: (0..slot_count).rev().collect(),
+            max_slots,
         })
     }
 

@@ -61,6 +61,8 @@ pub struct BufferPool<R: Replacer> {
     // Allocated once when BufferPool instance created
     frames: Vec<Frame>,
     dirty_frames: usize,
+    // Frames for normal access, managed by the replacer
+    frame_count: usize,
     // Most frames for normal access, managed by the replacer, the pool can grow to
     max_frames: usize,
     page_table: HashMap<(RelationId, PageId), FrameId>,
@@ -137,6 +139,7 @@ impl<R: Replacer> BufferPool<R> {
         Ok(Self {
             frames,
             dirty_frames: 0,
+            frame_count,
             max_frames,
             page_table: HashMap::with_capacity(total_frames),
             replacer,
@@ -144,6 +147,40 @@ impl<R: Replacer> BufferPool<R> {
             disk,
             wal,
         })
+    }
+
+    // Creates one more frame for normal access at the end of frames and hands it to the
+    // replacer as the next victim, since it holds no page. Fails when the pool already
+    // has number of frames that equal to Replacer's max capacity
+    fn add_frame(&mut self) -> crate::Result<FrameId> {
+        let frame_count = self
+            .frame_count
+            .checked_add(1)
+            .ok_or(CacheError::FramesExceedMax {
+                frame_count: self.frame_count,
+                max_frames: self.max_frames,
+            })?;
+
+        if frame_count > self.max_frames {
+            return Err(CacheError::FramesExceedMax {
+                frame_count,
+                max_frames: self.max_frames,
+            });
+        }
+
+        let frame_id = self.frames.len() as FrameId;
+
+        self.replacer.add_frame(frame_id)?;
+        self.frames.push(Frame {
+            data: Box::new(PageBuf([0; PAGE_SIZE])),
+            page: None,
+            pin_count: AtomicU32::new(0),
+            dirty: false,
+            page_lsn: LogSequenceNumber(0),
+        });
+        self.frame_count = frame_count;
+
+        Ok(frame_id)
     }
 
     // Logs the whole page as a FullPage record, flushes the WAL up to it and only then

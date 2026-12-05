@@ -17,6 +17,15 @@ pub enum CacheError {
         slot_count: usize,
     },
 
+    #[error("pool of {frame_count} frames exceeds its maximum of {max_pages} pages")]
+    FramesExceedMax {
+        frame_count: usize,
+        max_pages: usize,
+    },
+
+    #[error("scan ring of {slot_count} slots exceeds its maximum of {max_slots} slots")]
+    ScanSlotsExceedMax { slot_count: usize, max_slots: usize },
+
     #[error(
         "extent of {n} pages cannot be allocated for relation id {}, its size is invalid or the relation is full",
         .rel_id.0

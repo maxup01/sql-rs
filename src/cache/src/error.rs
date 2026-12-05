@@ -1,4 +1,5 @@
 use crate::frame::FrameId;
+use common::RelationId;
 use storage::StorageError;
 use thiserror::Error;
 use wal::WALError;
@@ -15,6 +16,12 @@ pub enum CacheError {
         first_frame: FrameId,
         slot_count: usize,
     },
+
+    #[error(
+        "extent of {n} pages cannot be allocated for relation id {}, its size is invalid or the relation is full",
+        .rel_id.0
+    )]
+    CannotAllocateExtent { rel_id: RelationId, n: u64 },
 
     #[error("wal error: {0}")]
     Wal(#[from] WALError),
